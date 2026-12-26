@@ -52,46 +52,36 @@ class MainActivity : ComponentActivity() {
     }
     private fun maker(b: Bitmap) {
         val view = MakerView(this, b)
-        show(page(title("Cek lubang foto"), label("Pink = lubang terdeteksi. Jika belum, ketuk bagian dalam lubang.", 13f), fill(view),
-            nav({ sizes() }, "Pakai") {
-                if (findHoles(view.bmp).isEmpty()) toast("Belum ada lubang") else { store("frames", view.bmp); sizes() }
-            })) { sizes() }
+        show(page(title("Lingkari lubang foto"), label("Tarik garis mengelilingi tempat foto. Bisa lebih dari satu lubang.", 13f), fill(view),
+            spaced(button("Undo", true) { view.undo() }),
+            nav({ adminPage() }, "Simpan") {
+                if (findHoles(view.bmp).isEmpty()) toast("Belum ada lubang") else { store("frames", view.bmp); adminPage(); toast("Bingkai tersimpan") }
+            })) { adminPage() }
     }
-    private var retake = -1
-    private var dir = 1
-    private var toastAnchor: View? = null
-    private var toastView: View? = null
-    private val sound by lazy { MediaActionSound() }
-    private var busy = false
-    private var onCamera = false
-    private var back: () -> Unit = { finish() }
-    private var current: File? = null
-    private var provider: ProcessCameraProvider? = null
-    private val worker = Executors.newSingleThreadExecutor()
-    private val ui = Handler(Looper.getMainLooper())
-    private val recognizer by lazy {
-        GestureRecognizer.createFromOptions(this, GestureRecognizer.GestureRecognizerOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath("gesture_recognizer.task").build())
-            .setRunningMode(RunningMode.VIDEO).build())
+    private fun askPin() {
+        val prefs = getSharedPreferences("admin", MODE_PRIVATE)
+        val saved = prefs.getString("pin", null)
+        val input = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD }
+        MaterialAlertDialogBuilder(this).setTitle(if (saved == null) "Buat PIN admin (min. 4 angka)" else "Masukkan PIN admin")
+            .setView(input).setNegativeButton("Batal", null)
+            .setPositiveButton("OK") { _, _ ->
+                val pin = input.text.toString()
+                if (saved == null && pin.length >= 4) { prefs.edit().putString("pin", pin).apply(); adminPage() }
+                else if (pin == saved) adminPage() else toast("PIN salah / terlalu pendek")
+            }.show()
     }
-    private val fx by lazy { Effects(this) }
-    private val permission = registerForActivityResult(RequestPermission()) { if (it) camera() else toast("Izin kamera ditolak") }
-    private val saveAs = registerForActivityResult(CreateDocument("image/jpeg")) { uri: Uri? ->
-        val f = current
-        if (uri != null && f != null) {
-            contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
-            toast("Tersimpan")
+    private fun adminPage() {
+        val list = column()
+        files("frames").forEach { f ->
+            list.addView(spaced(card(ImageView(this).apply {
+                adjustViewBounds = true; maxHeight = dp(220); setPadding(dp(10), dp(10), dp(10), dp(10))
+                setImageBitmap(BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }))
+                setOnClickListener { confirmDelete(f) { adminPage() } }
+            })))
         }
-    }
-
-    override fun onCreate(b: Bundle?) {
-        val start = SystemClock.uptimeMillis()
-        installSplashScreen().setKeepOnScreenCondition { SystemClock.uptimeMillis() - start < 900 }
-        super.onCreate(b)
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { dir = -1; back() }
-        })
-        menu()
+        show(page(title("Kustom bingkai"), label("Ketuk bingkai untuk menghapus", 13f), fill(ScrollView(this).apply { addView(list) }),
+            spaced(button("+ Upload template") { pickFrame = true; picker.launch("image/*") }),
+            nav({ menu() }))) { menu() }
     }
 
     // ---- helper UI ----
@@ -146,6 +136,7 @@ class MainActivity : ComponentActivity() {
         show(column(label("Photo Booth", 36f), label("Abadikan momen serumu ✨"), spaced(hero),
             fill(View(this)),
             spaced(button("Mulai Foto") { shots.clear(); retake = -1; camera() }),
+            spaced(button("Kustom Bingkai (admin)", true) { askPin() }),
             button("Gallery", true) { gallery() })) { finish() }
     }
 
@@ -312,7 +303,7 @@ class MainActivity : ComponentActivity() {
     private fun sizes() {
         val cols = List(2) { column().apply { setPadding(dp(5), 0, dp(5), 0) } }
         val heights = FloatArray(2)
-        fun add(img: Bitmap, name: String, custom: File?, load: () -> Bitmap) {
+        fun add(img: Bitmap, name: String, load: () -> Bitmap) {
             val c = card(column(ImageView(this).apply { adjustViewBounds = true; setImageBitmap(img) }, label(name, 13f))
                 .apply { setPadding(dp(14), dp(14), dp(14), dp(8)) })
             c.setOnClickListener {
@@ -320,19 +311,17 @@ class MainActivity : ComponentActivity() {
                 val f = Frame(bmp, findHoles(bmp))
                 frame = f; slots = arrayOfNulls(f.holes.size); stickers.clear(); editor(false)
             }
-            if (custom != null) c.setOnLongClickListener { confirmDelete(custom) { sizes() }; true }
             val n = if (heights[0] <= heights[1]) 0 else 1
             heights[n] += img.height.toFloat() / img.width + .4f
             cols[n].addView(spaced(c))
         }
-        SIZES.forEach { s -> add(standardFrame(s, 30f), "${s.name} cm, ${s.count} foto", null) { size = s; standardFrame(s, 118f) } }
+        SIZES.forEach { s -> add(standardFrame(s, 30f), "${s.name} cm, ${s.count} foto") { size = s; standardFrame(s, 118f) } }
         files("frames").forEach { f ->
             val small = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@forEach
-            add(small, "Bingkai saya (tahan: hapus)", f) { BitmapFactory.decodeFile(f.path) }
+            add(small, "Bingkai custom") { BitmapFactory.decodeFile(f.path) }
         }
         val grid = LinearLayout(this).apply { cols.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) } }
         show(page(title("Pilih bingkai"), fill(ScrollView(this).apply { addView(grid) }),
-            spaced(button("+ Bingkai sendiri", true) { pickFrame = true; picker.launch("image/*") }),
             nav({ camera() })) ) { camera() }
     }
 
@@ -362,7 +351,7 @@ class MainActivity : ComponentActivity() {
         }
         val prev = { if (deco) editor(false) else sizes() }
         show(page(title(if (deco) "Hias fotomu" else "Susun fotomu"),
-            label("Ketuk item untuk pasang. Geser, cubit zoom/putar, tahan untuk hapus.", 13f),
+            label(if (deco) "Ketuk aksesoris: geser, ✕ hapus, ↻ putar, ⤡ ubah ukuran." else "Ketuk foto untuk pasang. Geser, cubit zoom, tahan untuk hapus.", 13f),
             fill(holder), spaced(card(HorizontalScrollView(this).apply { setPadding(dp(8), dp(8), dp(8), dp(8)); addView(tray) })),
             nav(prev, "Next ▶") {
                 if (deco) finishPhoto(booth.export())

@@ -29,24 +29,28 @@ canvas{max-height:55vh;max-width:90vw}#tray img{height:80px;margin:4px;cursor:gr
 .fx{position:absolute;bottom:84px;left:0;right:0;pointer-events:none}.fx div{pointer-events:auto}.fx button{font-size:14px;padding:8px 14px;margin:3px;opacity:.6}.fx button.sel{opacity:1;outline:3px solid #fff}
 #ffx{white-space:nowrap;overflow-x:auto}
 </style>
-<section id="menu" class="on"><i style="left:8%;top:10%;animation-delay:-0s">🎀</i><i style="left:84%;top:12%;animation-delay:-1s">⭐</i><i style="left:22%;top:28%;animation-delay:-2s">👑</i><i style="left:74%;top:34%;animation-delay:-3s">🎉</i><i style="left:48%;top:6%;animation-delay:-1.5s">✨</i><i style="left:90%;top:58%;animation-delay:-0.5s">💙</i><i style="left:5%;top:48%;animation-delay:-2.5s">🐱</i><div class="strip" style="left:6%;rotate:-9deg"><b>😎</b><b>🥳</b><b>😍</b></div><div class="strip" style="right:6%;rotate:8deg"><b>🤩</b><b>😜</b><b>🥰</b></div><h1>📸 Photo Booth</h1><p>Jepret, pasang bingkai, hias, lalu cetak.</p><div><button onclick="start(false)">🎥 Webcam</button><button onclick="start(true)">📷 DSLR (digiCamControl)</button></div></section>
+<section id="menu" class="on"><i style="left:8%;top:10%;animation-delay:-0s">🎀</i><i style="left:84%;top:12%;animation-delay:-1s">⭐</i><i style="left:22%;top:28%;animation-delay:-2s">👑</i><i style="left:74%;top:34%;animation-delay:-3s">🎉</i><i style="left:48%;top:6%;animation-delay:-1.5s">✨</i><i style="left:90%;top:58%;animation-delay:-0.5s">💙</i><i style="left:5%;top:48%;animation-delay:-2.5s">🐱</i><div class="strip" style="left:6%;rotate:-9deg"><b>😎</b><b>🥳</b><b>😍</b></div><div class="strip" style="right:6%;rotate:8deg"><b>🤩</b><b>😜</b><b>🥰</b></div><h1>📸 Photo Booth</h1><p>Jepret, pasang bingkai, hias, lalu cetak.</p><div><button onclick="start(false)">🎥 Webcam</button><button onclick="start(true)">📷 DSLR (digiCamControl)</button><button onclick="go('admin')">🖼 Kustom Bingkai</button></div></section>
 <section id="camera"><div class="view"><video autoplay muted playsinline></video><img id="live"><canvas id="fxc"></canvas><div id="count"></div><div id="thumbs"></div></div><div class="fx"><div id="efx"></div><div id="ffx"></div></div><div class="bar">
 <button onclick="demo()">✨ Jepret contoh</button><button onclick="go('menu')">◀ Kembali</button><button onclick="shoot()">⬤ Jepret</button><button onclick="shots.length&&go('size')">Next ▶</button></div></section>
-<section id="size"><h2>Pilih bingkai</h2>
-<label>Lebar cetak bingkai custom (cm) <input id="cm" type="number" value="10" min="3" max="30"></label> <label class="btn">+ Bingkai sendiri<input type="file" id="addFrame" accept="image/*" hidden></label>
-<p>Klik kanan bingkai custom untuk menghapusnya</p><div id="sizes"></div><button onclick="go('camera')">◀ Kembali</button></section>
-<section id="maker"><h2>Cek lubang foto</h2><p>Area pink = lubang terdeteksi. Kalau belum pink, klik bagian dalam lubang.</p><canvas></canvas><br><button onclick="go('size')">Batal</button><button onclick="saveFrame()">Pakai bingkai</button></section>
-<section id="edit"><h2>Susun dan hias</h2><p>Geser: pindahkan. Scroll: zoom. Shift+scroll: putar aksesoris. Klik kanan: hapus</p><canvas></canvas><div id="tray"></div>
+<section id="size"><h2>Pilih bingkai</h2><div id="sizes"></div><button onclick="go('camera')">◀ Kembali</button></section>
+<section id="admin"><h2>Kustom bingkai (admin)</h2>
+<div id="lock"><p id="pinInfo"></p><input id="pin" type="password" inputmode="numeric"> <button onclick="unlock()">Masuk</button></div>
+<div id="panel" hidden><label>Lebar cetak (cm) <input id="cm" type="number" value="10" min="3" max="30"></label> <label class="btn">+ Upload template<input type="file" id="addFrame" accept="image/*" hidden></label><div id="mine"></div></div>
+<button onclick="go('menu')">◀ Kembali</button></section>
+<section id="maker"><h2>Lingkari lubang foto</h2><p>Tarik garis mengelilingi tempat foto. Area pink = lubang.</p><canvas style="touch-action:none;cursor:crosshair"></canvas><br><button onclick="go('admin')">Batal</button><button onclick="undo()">Undo</button><button onclick="saveFrame()">Simpan</button></section>
+<section id="edit"><h2>Susun dan hias</h2><p>Aksesoris: klik untuk edit, geser, ✕ hapus, ↻ putar, ⤡ ubah ukuran. Foto: geser, scroll zoom, klik kanan hapus.</p><canvas></canvas><div id="tray"></div>
 <label class="btn">+ Aksesoris sendiri<input type="file" id="addAcc" accept="image/*" multiple hidden></label><button onclick="go('size')">◀ Kembali</button><button onclick="finish()">Next ▶</button></section>
 <section id="result"><img style="max-height:65vh;max-width:90vw"><br><button onclick="go('edit')">◀ Kembali</button><button onclick="store()">Simpan</button><button onclick="print()">Print</button><button onclick="go('menu')">Menu</button></section>
 <script>
 const $=s=>document.querySelector(s),invoke=(c,a)=>window.__TAURI__.core.invoke(c,a);
 const SIZES=[['Strip 3',5,15,1,3],['Strip 4',6,18,1,4],['Polaroid',7.5,9,1,1],['Grid 4',10,15,2,2],['Grid 6',10,15,2,3],['Landscape',15,10,1,1]];
-let shots=[],slots=[],dslr=false,stream,live=0,busy=false,page='menu';
+let unlocked=false,sel=null,history_=[],shots=[],slots=[],dslr=false,stream,live=0,busy=false,page='menu';
 function go(p){
   if(page==='camera'){live++;stream?.getTracks().forEach(t=>t.stop());busy=false;$('#count').textContent=''}
   page=p;document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===p));
   if(p==='camera')openCamera();
+  if(p==='admin'){$('#pinInfo').textContent=localStorage.pin?'Masukkan PIN admin':'Buat PIN admin (min. 4 angka)';$('#pin').value='';$('#lock').hidden=unlocked;$('#panel').hidden=!unlocked}
+  if(p==='menu')unlocked=false;
 }
 function start(d){dslr=d;shots=[];thumbs();go('camera')}
 async function openCamera(){
@@ -139,10 +143,16 @@ function redraw(){
   });
   x.drawImage(frame.img,0,0);
   for(const a of stickers){const w=a.size,ht=w*a.img.height/a.img.width;x.save();x.translate(a.x,a.y);x.rotate(a.rot);x.drawImage(a.img,-w/2,-ht/2,w,ht);x.restore()}
+  if(sel){const r=knob(),hw=sel.size/2,hh=halfH(sel);x.save();x.translate(sel.x,sel.y);x.rotate(sel.rot);x.strokeStyle='#007DA8';x.lineWidth=r/6;x.strokeRect(-hw,-hh,hw*2,hh*2);
+    x.beginPath();x.moveTo(0,-hh);x.lineTo(0,-hh-r*2.5);x.stroke();x.font=`${r*1.3}px sans-serif`;x.textAlign='center';x.textBaseline='middle';
+    for(const[t,u,v]of[['✕',-hw,-hh],['⤡',hw,hh],['↻',0,-hh-r*2.5]]){x.fillStyle='#007DA8';x.beginPath();x.arc(u,v,r,0,7);x.fill();x.fillStyle='#fff';x.fillText(t,u,v)}x.restore()}
 }
 function at(e,cv=board){const b=cv.getBoundingClientRect(),k=cv.width/b.width;return{x:(e.clientX-b.left)*k|0,y:(e.clientY-b.top)*k|0,k}}
 const holeAt=p=>frame.holes.findIndex(h=>p.x>=h.x&&p.y>=h.y&&p.x<h.x+h.w&&p.y<h.y+h.h&&h.bits[(p.y-h.y)*h.w+p.x-h.x]);
-const stickerAt=p=>[...stickers].reverse().find(a=>Math.hypot(p.x-a.x,p.y-a.y)<a.size/2);
+const halfH=a=>a.size/2*a.img.height/a.img.width;
+const knob=()=>14*board.width/(board.getBoundingClientRect().width||board.width);
+const local=(a,p)=>{const u=p.x-a.x,v=p.y-a.y,c=Math.cos(a.rot),s=Math.sin(a.rot);return[u*c+v*s,v*c-u*s]};
+const stickerAt=p=>[...stickers].reverse().find(a=>{const[u,v]=local(a,p);return Math.abs(u)<a.size/2&&Math.abs(v)<halfH(a)});
 function tray(){
   const add=(source,data)=>{const t=new Image();t.src=source.toDataURL?source.toDataURL():source.src;t.draggable=true;
     t.ondragstart=e=>e.dataTransfer.setData('text',JSON.stringify(data));$('#tray').append(t);return t};
@@ -152,19 +162,31 @@ function tray(){
 }
 board.ondragover=e=>e.preventDefault();
 board.ondrop=e=>{e.preventDefault();const d=JSON.parse(e.dataTransfer.getData('text')||'{}'),p=at(e);
-  if('acc'in d)stickers.push({img:accs[d.acc].img,x:p.x,y:p.y,size:board.width*.25,rot:0});
+  if('acc'in d)stickers.push(sel={img:accs[d.acc].img,x:p.x,y:p.y,size:board.width*.25,rot:0});
   else if('photo'in d){const i=holeAt(p);if(i>=0)slots[i]={img:shots[d.photo],z:1,dx:0,dy:0}}
   redraw()};
-board.onpointerdown=e=>{if(e.button)return;const p=at(e),a=stickerAt(p),o=a||slots[holeAt(p)];if(o){drag={o,a:!!a,p};board.setPointerCapture(e.pointerId)}};
-board.onpointermove=e=>{if(!drag)return;const p=at(e),mx=p.x-drag.p.x,my=p.y-drag.p.y;
-  if(drag.a){drag.o.x+=mx;drag.o.y+=my}else{drag.o.dx+=mx;drag.o.dy+=my}drag.p=p;redraw()};
+board.onpointerdown=e=>{
+  if(e.button)return;const p=at(e);let mode='move',o;
+  if(sel){const[u,v]=local(sel,p),r=knob(),hw=sel.size/2,hh=halfH(sel),near=(x,y)=>Math.hypot(u-x,v-y)<r*1.4;
+    if(near(-hw,-hh)){stickers.splice(stickers.indexOf(sel),1);sel=null;return redraw()}
+    if(near(hw,hh))mode='size',o=sel;else if(near(0,-hh-r*2.5))mode='rot',o=sel;}
+  let a=true;
+  if(!o){o=sel=stickerAt(p)||null;if(!o){o=slots[holeAt(p)];a=false}redraw()}
+  if(!o)return;
+  drag={o,a,p,mode,d0:Math.hypot(p.x-o.x,p.y-o.y)||1,s0:o.size,r0:o.rot-Math.atan2(p.y-o.y,p.x-o.x)};board.setPointerCapture(e.pointerId)};
+board.onpointermove=e=>{if(!drag)return;const p=at(e),o=drag.o,mx=p.x-drag.p.x,my=p.y-drag.p.y;
+  if(drag.mode==='size')o.size=Math.max(board.width*.05,drag.s0*Math.hypot(p.x-o.x,p.y-o.y)/drag.d0);
+  else if(drag.mode==='rot')o.rot=drag.r0+Math.atan2(p.y-o.y,p.x-o.x);
+  else if(drag.a){o.x+=mx;o.y+=my}else{o.dx+=mx;o.dy+=my}
+  drag.p=p;redraw()};
 board.onpointerup=board.onpointercancel=()=>drag=null;
+addEventListener('keydown',e=>{if(page==='edit'&&sel&&(e.key==='Delete'||e.key==='Backspace')){stickers.splice(stickers.indexOf(sel),1);sel=null;redraw()}});
 board.onwheel=e=>{e.preventDefault();const p=at(e),a=stickerAt(p),s=slots[holeAt(p)],up=(e.deltaY||e.deltaX)<0,f=up?1.08:1/1.08;
   if(a){if(e.shiftKey)a.rot+=up?.1:-.1;else a.size*=f}else if(s)s.z=Math.max(1,Math.min(5,s.z*f));redraw()};
 board.oncontextmenu=e=>{e.preventDefault();const p=at(e),a=stickerAt(p),i=holeAt(p);
-  if(a)stickers.splice(stickers.indexOf(a),1);else if(i>=0)slots[i]=null;redraw()};
+  if(a){stickers.splice(stickers.indexOf(a),1);sel=null}else if(i>=0)slots[i]=null;redraw()};
 
-function choose(f){frame=f;slots=Array(f.holes.length).fill(null);stickers=[];go('edit');redraw();tray()}
+function choose(f){frame=f;slots=Array(f.holes.length).fill(null);stickers=[];sel=null;go('edit');redraw();tray()}
 function card(f){const d=document.createElement('div'),c=toCanvas(f.img,300);c.style.width='140px';d.append(c,document.createElement('br'),`${f.name} • ${f.holes.length} foto`);d.onclick=()=>choose(f);$('#sizes').append(d);return d}
 async function refresh(){
   const all=await lib(s=>s.getAll()),keys=await lib(s=>s.getAllKeys());custom=[];accs=['🎀','👑','⭐','💙','☄️','✨'].map(t=>({img:emoji(t)}));
@@ -174,18 +196,30 @@ async function refresh(){
     else{const c=toCanvas(img);custom.push({name:'Custom',w:v.w,img:c,holes:findHoles(c),key:keys[i]})}
   }
   $('#sizes').replaceChildren();SIZES.map(standard).forEach(card);
-  custom.forEach(f=>card(f).oncontextmenu=async e=>{e.preventDefault();if(confirm('Hapus bingkai ini?')){await lib(s=>s.delete(f.key),'readwrite');refresh()}});
+  custom.forEach(card);
+  $('#mine').replaceChildren(...custom.map(f=>{const d=document.createElement('div'),c=toCanvas(f.img,220),b=document.createElement('button');b.textContent='Hapus';
+    b.onclick=async()=>{if(b.textContent==='Hapus')return b.textContent='Klik lagi untuk hapus';await lib(s=>s.delete(f.key),'readwrite');refresh()};d.append(c,document.createElement('br'),b);return d}));
 }
 const read=file=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(file)});
-function showDraft(){
+function showDraft(path){
   maker.width=draft.width;maker.height=draft.height;const x=maker.getContext('2d');
   for(const h of findHoles(draft)){const t=make(h.mask.width,h.mask.height),g=t.getContext('2d');g.drawImage(h.mask,0,0);g.globalCompositeOperation='source-in';g.fillStyle='#FF5C9A';g.fillRect(0,0,t.width,t.height);x.drawImage(t,h.x-3,h.y-3)}
   x.drawImage(draft,0,0);
+  if(path){const k=maker.width/maker.getBoundingClientRect().width;x.beginPath();path.forEach(p=>x.lineTo(...p));x.setLineDash([10*k,6*k]);x.lineWidth=3*k;x.strokeStyle='#e0005a';x.stroke()}
 }
-$('#addFrame').onchange=async e=>{const f=e.target.files[0];if(!f)return;draft=toCanvas(await load(await read(f)));e.target.value='';go('maker');showDraft()};
-maker.onclick=e=>{const p=at(e,maker);punch(draft,p.x,p.y);showDraft()};
-async function saveFrame(){if(!findHoles(draft).length)return alert('Belum ada lubang. Klik bagian dalam lubang.');
-  await lib(s=>s.add({type:'frame',data:draft.toDataURL(),w:+$('#cm').value||10}),'readwrite');await refresh();go('size')}
+$('#addFrame').onchange=async e=>{const f=e.target.files[0];if(!f)return;draft=toCanvas(await load(await read(f)));history_=[];e.target.value='';go('maker');showDraft()};
+let lasso;
+const point=e=>{const p=at(e,maker);return[Math.max(1,Math.min(maker.width-2,p.x)),Math.max(1,Math.min(maker.height-2,p.y))]};
+maker.onpointerdown=e=>{lasso=[point(e)];maker.setPointerCapture(e.pointerId)};
+maker.onpointermove=e=>{if(lasso){lasso.push(point(e));showDraft(lasso)}};
+maker.onpointercancel=()=>{lasso=null;showDraft()};
+maker.onpointerup=()=>{if(lasso?.length>5){const g=draft.getContext('2d');history_.push(g.getImageData(0,0,draft.width,draft.height));
+  g.save();g.globalCompositeOperation='destination-out';g.beginPath();lasso.forEach(p=>g.lineTo(...p));g.fill();g.restore()}lasso=null;showDraft()};
+function undo(){const d=history_.pop();if(d){draft.getContext('2d').putImageData(d,0,0);showDraft()}}
+function unlock(){const v=$('#pin').value;if(!localStorage.pin&&v.length>=4)localStorage.pin=v;
+  if(v&&v===localStorage.pin){unlocked=true;go('admin')}else $('#pinInfo').textContent='PIN salah / terlalu pendek'}
+async function saveFrame(){if(!findHoles(draft).length)return alert('Belum ada lubang. Lingkari dulu tempat fotonya.');
+  await lib(s=>s.add({type:'frame',data:draft.toDataURL(),w:+$('#cm').value||10}),'readwrite');await refresh();go('admin')}
 $('#addAcc').onchange=async e=>{for(const f of e.target.files){const data=toCanvas(await load(await read(f)),600).toDataURL();await lib(s=>s.add({type:'acc',data}),'readwrite')}e.target.value='';await refresh();tray()};
 refresh();
 let fx=0,face=0,det;
@@ -262,6 +296,6 @@ const EYES=()=>[[570,450],[710,450],[640,535],[640,605]];
   }else $('#fxc').hidden=true;
   setTimeout(loop,66);
 })();
-function finish(){if(slots.includes(null))return alert('Isi semua lubang dulu');$('#result img').src=board.toDataURL('image/jpeg',.95);document.body.style.setProperty('--w',frame.w+'cm');go('result')}
+function finish(){if(slots.includes(null))return alert('Isi semua lubang dulu');sel=null;redraw();$('#result img').src=board.toDataURL('image/jpeg',.95);document.body.style.setProperty('--w',frame.w+'cm');go('result')}
 async function store(){try{alert('Tersimpan: '+await invoke('save',{data:$('#result img').src}))}catch(e){alert(e)}}
 </script></html>

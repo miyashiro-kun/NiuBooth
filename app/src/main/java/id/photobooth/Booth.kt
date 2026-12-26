@@ -109,31 +109,41 @@ fun findHoles(b: Bitmap): List<Hole> {
     return out.sortedWith(compareBy({ it.rect.top / row }, { it.rect.left }))
 }
 
-class MakerView(c: Context, val bmp: Bitmap) : View(c) {
+class MakerView(c: Context, var bmp: Bitmap) : View(c) {
     private var holes = findHoles(bmp)
+    private val history = mutableListOf<Bitmap>()
+    private val path = Path()
+    private var points = 0
     private val pink = Paint().apply { colorFilter = PorterDuffColorFilter(0xFFFF5C9A.toInt(), PorterDuff.Mode.SRC_IN) }
+    private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFE0005A.toInt() }
     private fun k() = min(width / bmp.width.toFloat(), height / bmp.height.toFloat())
+    fun undo() { history.removeLastOrNull()?.let { bmp = it; holes = findHoles(bmp); invalidate() } }
     override fun onDraw(c: Canvas) {
         c.translate((width - bmp.width * k()) / 2, (height - bmp.height * k()) / 2); c.scale(k(), k())
         for (h in holes) c.drawBitmap(h.mask, h.rect.left - 3f, h.rect.top - 3f, pink)
         c.drawBitmap(bmp, 0f, 0f, null)
+        dash.strokeWidth = 5 / k(); dash.pathEffect = DashPathEffect(floatArrayOf(14 / k(), 8 / k()), 0f)
+        c.drawPath(path, dash)
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.action != MotionEvent.ACTION_UP) return true
-        val x = ((e.x - (width - bmp.width * k()) / 2) / k()).toInt()
-        val y = ((e.y - (height - bmp.height * k()) / 2) / k()).toInt()
-        if (x !in 0 until bmp.width || y !in 0 until bmp.height) return true
-        val w = bmp.width
-        val px = IntArray(w * bmp.height).also { bmp.getPixels(it, 0, w, 0, 0, w, bmp.height) }
-        val s = px[y * w + x]
-        if (s ushr 24 < 128) return true
-        fun like(t: Int) = px[t] ushr 24 >= 128 && abs(Color.red(px[t]) - Color.red(s)) +
-            abs(Color.green(px[t]) - Color.green(s)) + abs(Color.blue(px[t]) - Color.blue(s)) < 60
-        val q = IntArray(px.size)
-        val n = flood(w, bmp.height, y * w + x, BooleanArray(px.size), q, ::like)
-        for (i in 0 until n) px[q[i]] = 0
-        bmp.setPixels(px, 0, w, 0, 0, w, bmp.height)
-        holes = findHoles(bmp); invalidate()
+        // dijaga 1px dari tepi supaya lubang tidak dianggap bagian luar
+        val x = ((e.x - (width - bmp.width * k()) / 2) / k()).coerceIn(1f, bmp.width - 2f)
+        val y = ((e.y - (height - bmp.height * k()) / 2) / k()).coerceIn(1f, bmp.height - 2f)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { path.reset(); path.moveTo(x, y); points = 1 }
+            MotionEvent.ACTION_MOVE -> { path.lineTo(x, y); points++ }
+            MotionEvent.ACTION_UP -> {
+                if (points > 5) {
+                    path.close()
+                    history.add(bmp.copy(Bitmap.Config.ARGB_8888, true))
+                    Canvas(bmp).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+                    holes = findHoles(bmp)
+                }
+                path.reset()
+            }
+            MotionEvent.ACTION_CANCEL -> path.reset()
+        }
+        invalidate()
         return true
     }
 }
@@ -150,21 +160,48 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
     private var span = 0f
     private var angle = 0f
     private var travel = 0f
+    private var selected: Sticker? = null
+    private var mode = 0 // 0 geser, 1 ubah ukuran, 2 putar
+    private var startDist = 1f
+    private var startSize = 0f
+    private var startRot = 0f
+    private val knob get() = 16 * resources.displayMetrics.density / k
+    private fun halfH(s: Sticker) = s.s / 2 * s.img.height / s.img.width
+    // titik sentuh dalam koordinat aksesoris (tanpa rotasi)
+    private fun local(s: Sticker, x: Float, y: Float): PointF {
+        val r = Math.toRadians(-s.rot.toDouble()).toFloat()
+        return PointF((x - s.x) * cos(r) - (y - s.y) * sin(r), (x - s.x) * sin(r) + (y - s.y) * cos(r))
+    }
+    private fun angleTo(s: Sticker, x: Float, y: Float) = Math.toDegrees(atan2(y - s.y, x - s.x).toDouble()).toFloat()
+    // true bila sentuhan mengenai tombol pada aksesoris terpilih
+    private fun handle(x: Float, y: Float): Boolean {
+        val s = selected ?: return false
+        val p = local(s, x, y); val hw = s.s / 2; val hh = halfH(s)
+        fun near(hx: Float, hy: Float) = hypot(p.x - hx, p.y - hy) < knob * 1.4f
+        when {
+            near(-hw, -hh) -> { stickers.remove(s); selected = null; sticker = null }
+            near(hw, hh) -> { mode = 1; sticker = s; startSize = s.s; startDist = max(1f, hypot(x - s.x, y - s.y)) }
+            near(0f, -hh - knob * 2.5f) -> { mode = 2; sticker = s; startRot = s.rot - angleTo(s, x, y) }
+            else -> return false
+        }
+        hole = -1; invalidate()
+        return true
+    }
 
     private val hold = Runnable {
         val s = sticker; val i = hole
-        if (s == null && (i < 0 || photos[i] == null)) return@Runnable
+        if (s != null || i < 0 || photos[i] == null) return@Runnable
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         val button = MaterialButton(context).apply { text = "🗑 Hapus" }
         val pop = PopupWindow(button, -2, -2, true)
-        button.setOnClickListener { if (s != null) stickers.remove(s) else photos[i] = null; invalidate(); pop.dismiss() }
+        button.setOnClickListener { photos[i] = null; invalidate(); pop.dismiss() }
         val at = IntArray(2); getLocationOnScreen(at)
         pop.showAtLocation(this, Gravity.NO_GRAVITY, at[0] + lastX.toInt(), at[1] + lastY.toInt())
     }
 
     fun addPhoto(b: Bitmap, at: Int = photos.indexOfFirst { it == null }) { if (at in photos.indices) photos[at] = Shot(b); invalidate() }
     fun addSticker(b: Bitmap, x: Float = fw / 2f, y: Float = frame.img.height / 2f) {
-        stickers.add(Sticker(b, x, y, fw * .25f)); invalidate()
+        Sticker(b, x, y, fw * .25f).let { stickers.add(it); selected = it }; invalidate()
     }
     private fun holeAt(x: Float, y: Float) = frame.holes.indexOfFirst { it.contains(x.toInt(), y.toInt()) }
 
@@ -195,9 +232,13 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
         val a = if (two) Math.toDegrees(atan2(e.getY(1) - e.getY(0), e.getX(1) - e.getX(0)).toDouble()).toFloat() else 0f
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                sticker = stickers.lastOrNull { hypot(x / k - it.x, y / k - it.y) < it.s / 2 }
-                hole = if (sticker == null) holeAt(x / k, y / k) else -1
-                travel = 0f; postDelayed(hold, 500)
+                travel = 0f; mode = 0
+                if (!handle(x / k, y / k)) {
+                    sticker = stickers.lastOrNull { val p = local(it, x / k, y / k); abs(p.x) < it.s / 2 && abs(p.y) < halfH(it) }
+                    selected = sticker
+                    hole = if (sticker == null) holeAt(x / k, y / k) else -1
+                    postDelayed(hold, 500); invalidate()
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> removeCallbacks(hold)
             MotionEvent.ACTION_MOVE -> {
@@ -205,7 +246,10 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
                 travel += abs(x - lastX) + abs(y - lastY)
                 if (travel > ViewConfiguration.get(context).scaledTouchSlop) removeCallbacks(hold)
                 val z = if (two && span > 0) d / span else 1f
-                sticker?.let {
+                if (mode != 0) sticker?.also {
+                    if (mode == 1) it.s = (startSize * hypot(x / k - it.x, y / k - it.y) / startDist).coerceIn(fw * .05f, fw * 1.5f)
+                    else it.rot = angleTo(it, x / k, y / k) + startRot
+                } else sticker?.also {
                     it.x += mx; it.y += my; it.s = (it.s * z).coerceIn(fw * .05f, fw * 1.5f)
                     if (two) it.rot += a - angle
                 }
@@ -227,7 +271,21 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
         k = min(MeasureSpec.getSize(ws) / fw.toFloat(), MeasureSpec.getSize(hs) / frame.img.height.toFloat())
         setMeasuredDimension((fw * k).toInt(), (frame.img.height * k).toInt())
     }
-    override fun onDraw(c: Canvas) { c.scale(k, k); render(c) }
+    override fun onDraw(c: Canvas) {
+        c.scale(k, k); render(c)
+        val s = selected ?: return
+        val hw = s.s / 2; val hh = halfH(s); val r = knob
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = r * 1.3f }
+        c.save(); c.rotate(s.rot, s.x, s.y); c.translate(s.x, s.y)
+        p.style = Paint.Style.STROKE; p.strokeWidth = r / 6; p.color = 0xFF007DA8.toInt()
+        c.drawRect(-hw, -hh, hw, hh, p); c.drawLine(0f, -hh, 0f, -hh - r * 2.5f, p)
+        p.style = Paint.Style.FILL
+        for ((icon, x, y) in listOf(Triple("✕", -hw, -hh), Triple("⤡", hw, hh), Triple("↻", 0f, -hh - r * 2.5f))) {
+            p.color = 0xFF007DA8.toInt(); c.drawCircle(x, y, r, p)
+            p.color = Color.WHITE; c.drawText(icon, x, y + r * .45f, p)
+        }
+        c.restore()
+    }
 
     private fun render(c: Canvas) {
         frame.holes.forEachIndexed { i, h ->
