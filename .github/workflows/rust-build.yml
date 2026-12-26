@@ -1,0 +1,16 @@
+name: Rust Manual Build
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          npx --yes @tauri-apps/cli@2.5.0 icon icon.png
+          npx --yes @tauri-apps/cli@2.5.0 build
+        working-directory: rust
+      - uses: actions/upload-artifact@v4
+        with: { name: photobooth-tauri, path: rust/src-tauri/target/release/bundle/nsis/*.exe }
