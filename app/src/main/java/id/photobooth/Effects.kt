@@ -14,7 +14,7 @@ val EFFECTS = listOf("Normal", "Mono", "Jadul", "Neon", "Pop Art", "Piksel", "Ke
 private val STIKER = listOf("neko", "kelinci", "kacamata", "mahkota", "anjing", "rusa", "badut", "gentleman", "iblis", "malaikat")
 val FACES = listOf("Tanpa", "Nekomimi", "Kelinci", "Kacamata", "Mahkota", "Anjing", "Rusa", "Badut", "Gentleman", "Iblis", "Malaikat") + MODEL_NAMES
 
-class Effects(context: Context) {
+class Effects(private val context: Context) {
     var effect = 0
     var face = 0
     val active get() = effect != 0 || face != 0
