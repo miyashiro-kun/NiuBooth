@@ -25,9 +25,12 @@ canvas{max-height:55vh;max-width:90vw}#tray img{height:80px;margin:4px;cursor:gr
 #menu i{position:absolute;font-style:normal;font-size:64px;animation:float 4s ease-in-out infinite alternate;pointer-events:none}
 @keyframes float{to{transform:translateY(-30px) rotate(14deg)}}
 .strip{position:absolute;bottom:-20px;width:130px;padding:10px 10px 36px;background:#fff;box-shadow:0 8px 24px #0004}.strip b{display:block;height:90px;margin-bottom:8px;font-size:50px;line-height:90px;background:#E3F6FD}
+#fxc{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.fx{position:absolute;bottom:84px;left:0;right:0;pointer-events:none}.fx div{pointer-events:auto}.fx button{font-size:14px;padding:8px 14px;margin:3px;opacity:.6}.fx button.sel{opacity:1;outline:3px solid #fff}
+#ffx{white-space:nowrap;overflow-x:auto}
 </style>
 <section id="menu" class="on"><i style="left:8%;top:10%;animation-delay:-0s">🎀</i><i style="left:84%;top:12%;animation-delay:-1s">⭐</i><i style="left:22%;top:28%;animation-delay:-2s">👑</i><i style="left:74%;top:34%;animation-delay:-3s">🎉</i><i style="left:48%;top:6%;animation-delay:-1.5s">✨</i><i style="left:90%;top:58%;animation-delay:-0.5s">💙</i><i style="left:5%;top:48%;animation-delay:-2.5s">🐱</i><div class="strip" style="left:6%;rotate:-9deg"><b>😎</b><b>🥳</b><b>😍</b></div><div class="strip" style="right:6%;rotate:8deg"><b>🤩</b><b>😜</b><b>🥰</b></div><h1>📸 Photo Booth</h1><p>Jepret, pasang bingkai, hias, lalu cetak.</p><div><button onclick="start(false)">🎥 Webcam</button><button onclick="start(true)">📷 DSLR (digiCamControl)</button></div></section>
-<section id="camera"><div class="view"><video autoplay muted playsinline></video><img id="live"><div id="count"></div><div id="thumbs"></div></div><div class="bar">
+<section id="camera"><div class="view"><video autoplay muted playsinline></video><img id="live"><canvas id="fxc"></canvas><div id="count"></div><div id="thumbs"></div></div><div class="fx"><div id="efx"></div><div id="ffx"></div></div><div class="bar">
 <button onclick="demo()">✨ Jepret contoh</button><button onclick="go('menu')">◀ Kembali</button><button onclick="shoot()">⬤ Jepret</button><button onclick="shots.length&&go('size')">Next ▶</button></div></section>
 <section id="size"><h2>Pilih bingkai</h2>
 <label>Lebar cetak bingkai custom (cm) <input id="cm" type="number" value="10" min="3" max="30"></label> <label class="btn">+ Bingkai sendiri<input type="file" id="addFrame" accept="image/*" hidden></label>
@@ -61,7 +64,7 @@ function sample(){
   x.textAlign='center';x.font='420px Segoe UI Emoji';x.fillText(['😎','🥳','😍','🤩','😜','🥰'][n%6],640,620);
   x.fillStyle='#fff';x.font='bold 72px Segoe UI';x.fillText('Contoh '+(n+1),640,860);return c.toDataURL('image/jpeg',.95);
 }
-async function demo(){if(busy)return;const id=live,img=await load(sample());if(id===live){shots.push(img);thumbs()}}
+async function demo(){if(busy)return;const id=live,img=await load(effect(await load(sample()),false,1280,EYES()).toDataURL('image/jpeg',.95));if(id===live){shots.push(img);thumbs()}}
 async function shoot(){
   if(busy)return;busy=true;const id=live;
   for(let n=3;n;n--){$('#count').textContent=n;await new Promise(r=>setTimeout(r,1000));if(id!==live)return}
@@ -71,7 +74,9 @@ async function shoot(){
     if(!dslr&&!$('video').videoWidth)src=sample();
     else if(dslr)src=await invoke('dslr_capture');
     else{const v=$('video'),c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const x=c.getContext('2d');x.translate(c.width,0);x.scale(-1,1);x.drawImage(v,0,0);src=c.toDataURL('image/jpeg',.95)}
-    const img=await load(src);if(id!==live)return;
+    let img=await load(src);
+    if(fx||face)img=await load(effect(img,false,1920,!dslr&&!$('video').videoWidth?EYES():null).toDataURL('image/jpeg',.95));
+    if(id!==live)return;
     const f=img.cloneNode();f.className='fly';$('.view').append(f);
     f.onanimationend=()=>{f.remove();shots.push(img);thumbs();busy=false};
   }catch(e){busy=false;alert(e)}
@@ -183,6 +188,80 @@ async function saveFrame(){if(!findHoles(draft).length)return alert('Belum ada l
   await lib(s=>s.add({type:'frame',data:draft.toDataURL(),w:+$('#cm').value||10}),'readwrite');await refresh();go('size')}
 $('#addAcc').onchange=async e=>{for(const f of e.target.files){const data=toCanvas(await load(await read(f)),600).toDataURL();await lib(s=>s.add({type:'acc',data}),'readwrite')}e.target.value='';await refresh();tray()};
 refresh();
+let fx=0,face=0,det;
+const EXTRA=`Anjing:*P #7a4a2a 60 -130 150 -150 165 -10 115 -60;@nO #222222 0 0 28 20;@mO #ff6f91 0 42 24 42;@mL #c2185b 4 0 10 0 70
+Gentleman:P #1b1b1f -75 -130 -70 -270 70 -270 75 -130;P #1b1b1f -125 -135 125 -135 125 -110 -125 -110;P #c62828 -72 -170 72 -170 73 -145 -73 -145;@n*P #3b2314 0 22 35 12 95 35 115 15 90 58 40 55 0 38
+Badut:*O #ff1744 100 -130 48 48;*O #ffd600 60 -175 52 52;O #00e676 0 -195 55 55;*O #2979ff 140 -70 40 40;@nO #ff1744 0 0 34 34;@nO #ffffff -10 -10 9 9
+Iblis:*P #b00020 35 -125 110 -250 100 -175 85 -115;*L #b00020 10 20 -35 85 -22;@mP #ffffff 18 -4 32 -4 25 22;@mP #ffffff -32 -4 -18 -4 -25 22
+Malaikat:L #ffd54f 16 -90 -215 -45 -240 45 -240 90 -215 45 -190 -45 -190 -90 -215;*O #ffffff 190 -20 35 90;*O #ffffff 215 40 28 70;*O #ff9ebc 70 55 22 12
+Bajak Laut:P #212121 -140 -115 -90 -215 0 -250 90 -215 140 -115 0 -140;O #ffffff 0 -185 26 24;O #212121 -9 -188 6 6;O #212121 9 -188 6 6;O #111111 50 0 38 32;L #111111 7 -110 -60 50 0 115 -15
+Alien:*L #43a047 7 30 -125 75 -230;*O #76ff03 78 -238 24 24;*O #111111 52 0 40 27;*O #ffffff 40 -9 9 7
+Rusa:*L #8d5524 16 45 -130 95 -210 90 -290;*L #8d5524 12 85 -195 155 -240;*L #8d5524 10 93 -245 55 -285;@nO #e53935 0 0 30 26;@nO #ffffff -9 -9 7 6
+Ninja:P #263238 -135 35 135 35 110 150 0 185 -110 150;P #c62828 -130 -105 130 -105 130 -55 -130 -55;O #cfd8dc 0 -80 30 20;P #c62828 125 -90 215 -50 185 -20 120 -65
+Nangis:*P #4fc3f7 42 22 70 22 92 190 45 190;*O #4fc3f7 68 190 26 18;*L #111111 7 20 -55 80 -35;@mO #5d1020 0 8 30 24`.split('\n');
+const chips=(id,names,set)=>names.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.className=i?'':'sel';
+  b.onclick=()=>{set(i);[...b.parentNode.children].forEach(c=>c.classList.toggle('sel',c===b))};$(id).append(b)});
+chips('#efx',['Normal','Mono','Jadul','Neon','Pop Art','Piksel','Kembar'],i=>fx=i);
+chips('#ffx',['Tanpa filter','Nekomimi','Kelinci','Kacamata','Mahkota',...EXTRA.map(f=>f.split(':')[0])],i=>{face=i;if(i)loadFace()});
+async function loadFace(){
+  if(det)return;det={detect:()=>({detections:[]})};
+  try{const u='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',v=await import(u+'/vision_bundle.mjs');
+    det=await v.FaceDetector.createFromOptions(await v.FilesetResolver.forVisionTasks(u+'/wasm'),{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'}});
+  }catch(e){det=null;alert('Filter wajah butuh internet: '+e)}
+}
+// src = gambar asal; mirror = perlu dicerminkan; fake = posisi mata untuk foto contoh
+function effect(src,mirror,max,fake){
+  const sw=src.videoWidth||src.naturalWidth||src.width,sh=src.videoHeight||src.naturalHeight||src.height,k=Math.min(1,max/sw);
+  const base=make(sw*k,sh*k),b=base.getContext('2d'),W=base.width,H=base.height;
+  if(mirror){b.translate(W,0);b.scale(-1,1)}b.drawImage(src,0,0,W,H);
+  const out=make(W,H),x=out.getContext('2d');
+  const tone=(dark,light,dx=0,dy=0,w=W,h=H)=>{const t=make(w,h),g=t.getContext('2d');g.filter='grayscale(1)';g.drawImage(base,0,0,w,h);g.filter='none';
+    for(const[op,c]of[['multiply',light],['screen',dark]]){g.globalCompositeOperation=op;g.fillStyle=c;g.fillRect(0,0,w,h)}x.drawImage(t,dx,dy)};
+  x.drawImage(base,0,0);
+  if(fx===1)tone('#000','#fff');
+  if(fx===2){tone('#3b2314','#ffebc4');x.fillStyle='#ff8a1f';x.textAlign='right';x.font=`${W*.05}px monospace`;x.fillText(new Date().toLocaleDateString('id-ID'),W*.95,H*.94)}
+  if(fx===3)tone('#2b0a6b','#5cfff1');
+  if(fx===4)[['#3a0ca3','#ffd60a'],['#d00070','#9bf6ff'],['#005f40','#ff99c8'],['#b02000','#caffbf']].forEach(([a,c],i)=>tone(a,c,i%2*W/2,(i>>1)*H/2,W/2,H/2));
+  if(fx===5){const t=make(64,64*H/W);t.getContext('2d').drawImage(base,0,0,t.width,t.height);x.imageSmoothingEnabled=false;x.drawImage(t,0,0,W,H);x.imageSmoothingEnabled=true}
+  if(fx===6){x.save();x.translate(W,0);x.scale(-1,1);x.drawImage(base,0,0,W/2,H,0,0,W/2,H);x.restore()}
+  if(face){
+    const eyes=fake?[fake]:(det?.detect(base).detections||[]).map(d=>d.keypoints.slice(0,4).map(p=>[p.x*W,p.y*H]));
+    for(const[a,c,n,m]of eyes)decorate(x,...[a,c].sort((p,q)=>p[0]-q[0]),n,m);
+  }
+  return out;
+}
+function decorate(x,a,b,nose,mouth){
+  const d=Math.hypot(b[0]-a[0],b[1]-a[1]);x.save();x.translate((a[0]+b[0])/2,(a[1]+b[1])/2);x.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));x.scale(d/100,d/100);
+  const fill=c=>{x.fillStyle=c;x.fill()},poly=(c,...v)=>{x.beginPath();for(let i=0;i<v.length;i+=2)x.lineTo(v[i],v[i+1]);fill(c)},
+    oval=(c,...v)=>{x.beginPath();x.ellipse(...v,0,0,7);fill(c)},line=(c,a,b,e,f)=>{x.beginPath();x.moveTo(a,b);x.lineTo(e,f);x.strokeStyle=c;x.lineWidth=4;x.stroke()};
+  for(const s of[-1,1]){
+    if(face===1){poly('#2b2230',s*40,-135,s*140,-230,s*135,-90);poly('#ff8fb8',s*65,-135,s*125,-195,s*120,-110);for(const y of[45,65,85])line('#2b2230',s*55,y,s*135,y+(y-65)/2)}
+    if(face===2){oval('#fff',s*55,-220,32,100);oval('#ff8fb8',s*55,-215,15,70)}
+    if(face===3){oval('#ff5c9a88',s*50,0,42,34);x.strokeStyle='#e0005a';x.lineWidth=9;x.stroke();line('#e0005a',s*8,-8,0,-12)}
+  }
+  if(face===4){poly('#ffc928',-90,-110,-105,-220,-48,-165,0,-245,48,-165,105,-220,90,-110);oval('#e0005a',0,-140,14,14)}
+  if(face>=5){
+    const r=Math.atan2(b[1]-a[1],b[0]-a[0]),local=p=>{const u=p[0]-(a[0]+b[0])/2,w=p[1]-(a[1]+b[1])/2;return[(u*Math.cos(r)+w*Math.sin(r))*100/d,(w*Math.cos(r)-u*Math.sin(r))*100/d]};
+    for(const op of EXTRA[face-5].split(':')[1].split(';')){
+      const[head,color,...n]=op.split(' '),v=n.map(Number),type=head.slice(-1),o=head.startsWith('@n')?local(nose):head.startsWith('@m')?local(mouth):[0,0];
+      for(const s of head.includes('*')?[1,-1]:[1]){
+        x.save();x.translate(...o);x.scale(s,1);x.beginPath();
+        if(type==='O')x.ellipse(...v,0,0,7);else{const q=type==='L'?v.slice(1):v;for(let i=0;i<q.length;i+=2)x.lineTo(q[i],q[i+1])}
+        if(type==='L'){x.strokeStyle=color;x.lineWidth=v[0];x.lineCap=x.lineJoin='round';x.stroke()}else{x.fillStyle=color;x.fill()}
+        x.restore();
+      }
+    }
+  }
+  x.restore();
+}
+const EYES=()=>[[570,450],[710,450],[640,535],[640,605]];
+(function loop(){
+  if(page==='camera'&&(fx||face)){
+    const v=$('video'),img=$('#live'),src=dslr?(img.naturalWidth&&img):(v.videoWidth&&v),cv=$('#fxc');
+    if(src){const o=effect(src,true,640);cv.width=o.width;cv.height=o.height;cv.getContext('2d').drawImage(o,0,0);cv.hidden=false}else cv.hidden=true;
+  }else $('#fxc').hidden=true;
+  setTimeout(loop,66);
+})();
 function finish(){if(slots.includes(null))return alert('Isi semua lubang dulu');$('#result img').src=board.toDataURL('image/jpeg',.95);document.body.style.setProperty('--w',frame.w+'cm');go('result')}
 async function store(){try{alert('Tersimpan: '+await invoke('save',{data:$('#result img').src}))}catch(e){alert(e)}}
 </script></html>

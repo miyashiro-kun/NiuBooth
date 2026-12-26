@@ -24,6 +24,10 @@ dependencies {
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
 }
 tasks.register("downloadGestureModel") { doLast {
+    val face = file("src/main/assets/face_detector.tflite")
+    if (!face.exists()) { face.parentFile.mkdirs()
+        URL("https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite")
+            .openStream().use { i -> face.outputStream().use { i.copyTo(it) } } }
     val f = file("src/main/assets/gesture_recognizer.task")
     if (!f.exists()) { f.parentFile.mkdirs()
         URL("https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task")

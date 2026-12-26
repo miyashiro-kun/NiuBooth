@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("gesture_recognizer.task").build())
             .setRunningMode(RunningMode.VIDEO).build())
     }
+    private val fx by lazy { Effects(this) }
     private val permission = registerForActivityResult(RequestPermission()) { if (it) camera() else toast("Izin kamera ditolak") }
     private val saveAs = registerForActivityResult(CreateDocument("image/jpeg")) { uri: Uri? ->
         val f = current
@@ -169,6 +170,7 @@ class MainActivity : ComponentActivity() {
         val count = TextView(this).apply { textSize = 96f; setTextColor(Color.WHITE); setShadowLayer(8f, 0f, 0f, Color.BLACK) }
         val capture = ImageCapture.Builder().build()
 
+        val live = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         fun refresh() {
             stack.removeAllViews()
             shots.forEachIndexed { i, b ->
@@ -214,7 +216,8 @@ class MainActivity : ComponentActivity() {
                     val raw = p.toBitmap()
                     val z = minOf(1f, 1600f / maxOf(raw.width, raw.height))
                     val m = Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()); postScale(-z, z) } // mirror
-                    val b = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                    val plain = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                    val b = if (fx.active) fx.apply(plain) else plain
                     p.close()
                     if (!onCamera) return
                     val index = if (retake in shots.indices) retake.also { shots[it] = b } else shots.size.also { shots.add(b) }
@@ -242,10 +245,25 @@ class MainActivity : ComponentActivity() {
             addView(button("Next ▶") { if (shots.isEmpty()) toast("Ambil foto dulu") else sizes() })
         }
         root.addView(preview)
+        root.addView(live)
         root.addView(stack, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         root.addView(count, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        bar.setPadding(dp(16), dp(16), dp(16), dp(16))
-        val panel = card(bar, 0xE6F5FCFF.toInt())
+        fun chips(names: List<String>, selected: Int, pick: (Int) -> Unit) = HorizontalScrollView(this).apply {
+            val row = LinearLayout(context)
+            fun mark(n: Int) = (0 until row.childCount).forEach { row.getChildAt(it).alpha = if (it == n) 1f else .5f }
+            names.forEachIndexed { i, t ->
+                row.addView(button(t) { pick(i); mark(i) }.apply { textSize = 13f; minHeight = dp(40) },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+            }
+            mark(selected); addView(row)
+        }
+        val fxMenu = column(chips(EFFECTS, fx.effect) { fx.effect = it }, chips(FACES, fx.face) { fx.face = it })
+            .apply { setPadding(0, 0, 0, dp(8)); visibility = View.GONE }
+        bar.setPadding(0, 0, 0, 0)
+        val content = column(fxMenu, button("✨ Efek & filter wajah", true) {
+            fxMenu.visibility = if (fxMenu.visibility == View.GONE) View.VISIBLE else View.GONE
+        }, bar).apply { setPadding(dp(12), dp(8), dp(12), dp(12)) }
+        val panel = card(content, 0xE6F5FCFF.toInt())
         root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(24)) })
         show(root) { menu() }
         onCamera = true
@@ -258,15 +276,23 @@ class MainActivity : ComponentActivity() {
         val analysis = ImageAnalysis.Builder().setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build()
         analysis.setAnalyzer(worker) { p ->
             val now = SystemClock.uptimeMillis()
-            if (now - last > 300 && !busy) {
-                last = now
+            val gesture = now - last > 300 && !busy
+            if (gesture || fx.active) {
                 val raw = p.toBitmap()
                 val m = Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()) }
                 val b = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-                val found = recognizer.recognizeForVideo(BitmapImageBuilder(b).build(), now)
-                    .gestures().any { it.firstOrNull()?.categoryName() == "Open_Palm" }
-                palm = if (found) palm + 1 else 0
-                if (palm >= 2) { palm = 0; ui.post { if (onCamera && !busy) countdown(3) } }
+                if (fx.active) {
+                    val mirror = Matrix().apply { postScale(-1f, 1f) }
+                    val shown = fx.apply(Bitmap.createBitmap(b, 0, 0, b.width, b.height, mirror, true))
+                    ui.post { if (onCamera) live.setImageBitmap(if (fx.active) shown else null) }
+                } else ui.post { live.setImageDrawable(null) }
+                if (gesture) {
+                    last = now
+                    val found = recognizer.recognizeForVideo(BitmapImageBuilder(b).build(), now)
+                        .gestures().any { it.firstOrNull()?.categoryName() == "Open_Palm" }
+                    palm = if (found) palm + 1 else 0
+                    if (palm >= 2) { palm = 0; ui.post { if (onCamera && !busy) countdown(3) } }
+                }
             }
             p.close()
         }
