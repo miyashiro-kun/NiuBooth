@@ -23,7 +23,8 @@ val SIZES = listOf(Size("Strip 3 (5x15)", 5f, 15f, 1, 3), Size("Strip 4 (6x18)",
     Size("Polaroid (7.5x9)", 7.5f, 9f, 1, 1), Size("Grid 4 (10x15)", 10f, 15f, 2, 2),
     Size("Grid 6 (10x15)", 10f, 15f, 2, 3), Size("Landscape (15x10)", 15f, 10f, 1, 1))
 
-class Hole(val rect: Rect, val bits: BooleanArray, val mask: Bitmap) {
+// over = foto digambar di atas template (template di area itu tidak tembus pandang)
+class Hole(val rect: Rect, val bits: BooleanArray, val mask: Bitmap, var over: Boolean = false) {
     fun contains(x: Int, y: Int) = rect.contains(x, y) && bits[(y - rect.top) * rect.width() + x - rect.left]
 }
 class Frame(val img: Bitmap, val holes: List<Hole>)
@@ -84,21 +85,32 @@ private fun flood(w: Int, h: Int, start: Int, seen: BooleanArray, q: IntArray, o
     return end
 }
 
-fun findHoles(b: Bitmap): List<Hole> {
+// tempat foto dari lasso. Template yang sudah bolong di situ: foto di bawah; kalau tertutup: foto di atas
+fun lassoHoles(template: Bitmap, shape: Bitmap) = findHoles(shape, true).onEach { h ->
+    var total = 0
+    var clear = 0
+    for (y in h.rect.top until h.rect.bottom step 4) for (x in h.rect.left until h.rect.right step 4)
+        if (h.contains(x, y)) { total++; if (template.getPixel(x, y) ushr 24 < 128) clear++ }
+    h.over = clear < total * .05f
+}
+
+/** shape = false: area transparan di template; true: area terisi pada gambar lasso */
+fun findHoles(b: Bitmap, shape: Boolean = false): List<Hole> {
     val w = b.width; val h = b.height
     val px = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
     val seen = BooleanArray(w * h); val q = IntArray(w * h)
     val out = mutableListOf<Hole>()
+    fun open(i: Int) = (px[i] ushr 24 >= 128) == shape
     for (p in px.indices) {
-        if (seen[p] || px[p] ushr 24 >= 128) continue
-        val n = flood(w, h, p, seen, q) { px[it] ushr 24 < 128 }
-        if (n < w * h * .005) continue
+        if (seen[p] || !open(p)) continue
+        val n = flood(w, h, p, seen, q, ::open)
+        if (n < w * h * if (shape) .001 else .005) continue
         val r = Rect(w, h, 0, 0)
         for (i in 0 until n) {
             val x = q[i] % w; val y = q[i] / w
             r.left = min(r.left, x); r.top = min(r.top, y); r.right = max(r.right, x + 1); r.bottom = max(r.bottom, y + 1)
         }
-        if (r.left == 0 || r.top == 0 || r.right == w || r.bottom == h) continue // transparan di luar bingkai
+        if (!shape && (r.left == 0 || r.top == 0 || r.right == w || r.bottom == h)) continue // transparan di luar bingkai
         val bits = BooleanArray(r.width() * r.height())
         val colors = IntArray(bits.size)
         for (i in 0 until n) {
@@ -116,35 +128,38 @@ fun findHoles(b: Bitmap): List<Hole> {
     return out.sortedWith(compareBy({ it.rect.top / row }, { it.rect.left }))
 }
 
-class MakerView(c: Context, var bmp: Bitmap) : View(c) {
-    private var holes = findHoles(bmp)
+/** Lasso hanya menandai tempat foto di [shape]; gambar template [bmp] tidak diubah. */
+class MakerView(c: Context, val bmp: Bitmap) : View(c) {
+    var shape: Bitmap = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+        private set
+    private var holes = emptyList<Hole>()
     private val history = mutableListOf<Bitmap>()
     private val path = Path()
     private var points = 0
-    private val pink = Paint().apply { colorFilter = PorterDuffColorFilter(0xFFFF5C9A.toInt(), PorterDuff.Mode.SRC_IN) }
+    private val pink = Paint().apply { colorFilter = PorterDuffColorFilter(0x99FF5C9A.toInt(), PorterDuff.Mode.SRC_IN) }
     private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFE0005A.toInt() }
+    val marked get() = holes.isNotEmpty()
     private fun k() = min(width / bmp.width.toFloat(), height / bmp.height.toFloat())
-    fun undo() { history.removeLastOrNull()?.let { bmp = it; holes = findHoles(bmp); invalidate() } }
+    fun undo() { history.removeLastOrNull()?.let { shape = it; holes = findHoles(shape, true); invalidate() } }
     override fun onDraw(c: Canvas) {
         c.translate((width - bmp.width * k()) / 2, (height - bmp.height * k()) / 2); c.scale(k(), k())
-        for (h in holes) c.drawBitmap(h.mask, h.rect.left - 3f, h.rect.top - 3f, pink)
         c.drawBitmap(bmp, 0f, 0f, null)
+        for (h in holes) c.drawBitmap(h.mask, h.rect.left - 3f, h.rect.top - 3f, pink)
         dash.strokeWidth = 5 / k(); dash.pathEffect = DashPathEffect(floatArrayOf(14 / k(), 8 / k()), 0f)
         c.drawPath(path, dash)
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // dijaga 1px dari tepi supaya lubang tidak dianggap bagian luar
-        val x = ((e.x - (width - bmp.width * k()) / 2) / k()).coerceIn(1f, bmp.width - 2f)
-        val y = ((e.y - (height - bmp.height * k()) / 2) / k()).coerceIn(1f, bmp.height - 2f)
+        val x = ((e.x - (width - bmp.width * k()) / 2) / k()).coerceIn(0f, bmp.width.toFloat())
+        val y = ((e.y - (height - bmp.height * k()) / 2) / k()).coerceIn(0f, bmp.height.toFloat())
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { path.reset(); path.moveTo(x, y); points = 1 }
             MotionEvent.ACTION_MOVE -> { path.lineTo(x, y); points++ }
             MotionEvent.ACTION_UP -> {
                 if (points > 5) {
                     path.close()
-                    history.add(bmp.copy(Bitmap.Config.ARGB_8888, true))
-                    Canvas(bmp).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
-                    holes = findHoles(bmp)
+                    history.add(shape.copy(Bitmap.Config.ARGB_8888, true))
+                    Canvas(shape).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+                    holes = findHoles(shape, true)
                 }
                 path.reset()
             }
@@ -157,6 +172,7 @@ class MakerView(c: Context, var bmp: Bitmap) : View(c) {
 
 class BoothView(c: Context, private val frame: Frame, private val photos: Array<Shot?>, private val stickers: MutableList<Sticker>, private val deco: Boolean) : View(c) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val empty = Paint().apply { colorFilter = PorterDuffColorFilter(0x66FF5C9A, PorterDuff.Mode.SRC_IN) }
     private val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val fw = frame.img.width
     private var k = 1f
@@ -280,6 +296,9 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
     }
     override fun onDraw(c: Canvas) {
         c.scale(k, k); render(c)
+        if (!deco) frame.holes.forEachIndexed { i, h ->
+            if (h.over && photos[i] == null) c.drawBitmap(h.mask, h.rect.left - 3f, h.rect.top - 3f, empty)
+        }
         val s = selected ?: return
         val hw = s.s / 2; val hh = halfH(s); val r = knob
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = r * 1.3f }
@@ -295,7 +314,15 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
     }
 
     private fun render(c: Canvas) {
+        holes(c, false)
+        c.drawBitmap(frame.img, 0f, 0f, paint)
+        holes(c, true)
+        decorations(c)
+    }
+
+    private fun holes(c: Canvas, over: Boolean) {
         frame.holes.forEachIndexed { i, h ->
+            if (h.over != over || (over && photos[i] == null)) return@forEachIndexed
             val l = h.rect.left - 3f; val t = h.rect.top - 3f
             c.saveLayer(l, t, l + h.mask.width, t + h.mask.height, null)
             c.drawColor(Color.WHITE)
@@ -309,7 +336,9 @@ class BoothView(c: Context, private val frame: Frame, private val photos: Array<
             c.drawBitmap(h.mask, l, t, cut)
             c.restore()
         }
-        c.drawBitmap(frame.img, 0f, 0f, paint)
+    }
+
+    private fun decorations(c: Canvas) {
         for (s in stickers) {
             val half = s.s / 2; val hh = half * s.img.height / s.img.width
             c.save(); c.rotate(s.rot, s.x, s.y)
