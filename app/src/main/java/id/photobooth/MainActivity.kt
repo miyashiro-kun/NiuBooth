@@ -40,10 +40,10 @@ class MainActivity : ComponentActivity() {
         val b = uri?.let { loadImage(this, it, if (pickFrame) 1800 else 600) } ?: return@registerForActivityResult
         if (pickFrame) maker(b) else { store("acc", b); editor(true) }
     }
-    private fun dir(name: String) = File(filesDir, name).apply { mkdirs() }
-    private fun files(name: String) = dir(name).listFiles()?.sortedBy { it.name } ?: emptyList()
+    private fun folder(name: String) = File(filesDir, name).apply { mkdirs() }
+    private fun files(name: String) = folder(name).listFiles()?.sortedBy { it.name } ?: emptyList()
     private fun store(name: String, b: Bitmap) =
-        File(dir(name), "${System.currentTimeMillis()}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(folder(name), "${System.currentTimeMillis()}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     private fun title(t: String) = label(t, 18f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(4)) }
     private fun page(vararg v: View) = column(*v).apply { setPadding(dp(16), dp(8), dp(16), dp(12)) }
     private fun confirmDelete(f: File, after: () -> Unit) {
@@ -82,6 +82,43 @@ class MainActivity : ComponentActivity() {
         show(page(title("Kustom bingkai"), label("Ketuk bingkai untuk menghapus", 13f), fill(ScrollView(this).apply { addView(list) }),
             spaced(button("+ Upload template") { pickFrame = true; picker.launch("image/*") }),
             nav({ menu() }))) { menu() }
+    }
+
+    private var retake = -1
+    private var dir = 1
+    private var toastAnchor: View? = null
+    private var toastView: View? = null
+    private val sound by lazy { MediaActionSound() }
+    private var busy = false
+    private var onCamera = false
+    private var back: () -> Unit = { finish() }
+    private var current: File? = null
+    private var provider: ProcessCameraProvider? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    private val recognizer by lazy {
+        GestureRecognizer.createFromOptions(this, GestureRecognizer.GestureRecognizerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("gesture_recognizer.task").build())
+            .setRunningMode(RunningMode.VIDEO).build())
+    }
+    private val fx by lazy { Effects(this) }
+    private val permission = registerForActivityResult(RequestPermission()) { if (it) camera() else toast("Izin kamera ditolak") }
+    private val saveAs = registerForActivityResult(CreateDocument("image/jpeg")) { uri: Uri? ->
+        val f = current
+        if (uri != null && f != null) {
+            contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+            toast("Tersimpan")
+        }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        val start = SystemClock.uptimeMillis()
+        installSplashScreen().setKeepOnScreenCondition { SystemClock.uptimeMillis() - start < 900 }
+        super.onCreate(b)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { dir = -1; back() }
+        })
+        menu()
     }
 
     // ---- helper UI ----
