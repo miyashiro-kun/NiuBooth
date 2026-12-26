@@ -3,7 +3,8 @@ package id.photobooth
 import android.content.Context
 import android.graphics.*
 import android.view.*
-import android.widget.PopupMenu
+import android.widget.PopupWindow
+import com.google.android.material.button.MaterialButton
 
 class Size(val name: String, val w: Float, val h: Float, val cols: Int, val rows: Int) {
     val count get() = cols * rows
@@ -29,26 +30,48 @@ class BoothView(c: Context, val size: Size, val photos: Array<Bitmap?>, val stic
     private fun hit(x: Float, y: Float) = stickers.lastOrNull { Math.hypot((x - it.x).toDouble(), (y - it.y).toDouble()) < it.s / 2 }
     private fun slotAt(x: Float, y: Float) = (0 until size.count).firstOrNull { size.slot(it).contains(x, y) }
 
-    private val gestures = GestureDetector(c, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean { held = hit(e.x / k, e.y / k); return true }
-        override fun onScroll(a: MotionEvent?, b: MotionEvent, dx: Float, dy: Float): Boolean {
-            held?.let { it.x -= dx / k; it.y -= dy / k; invalidate() }; return true
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var moved = false
+    private var longFired = false
+    private val hold = Runnable {
+        longFired = true
+        val s = held
+        val i = slotAt(downX / k, downY / k)
+        if (s != null || (i != null && photos[i] != null)) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            val at = IntArray(2); getLocationOnScreen(at)
+            val button = MaterialButton(context).apply { text = "🗑 Hapus" }
+            val pop = PopupWindow(button, -2, -2, true)
+            button.setOnClickListener { if (s != null) stickers.remove(s) else photos[i!!] = null; invalidate(); pop.dismiss() }
+            pop.elevation = 12f
+            pop.showAtLocation(this, Gravity.NO_GRAVITY, at[0] + downX.toInt(), at[1] + downY.toInt())
         }
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
-            held?.let { it.s = if (it.s > size.w * .5f) size.w * .1f else it.s * 1.3f; invalidate() }; return true
+    }
+    private fun touch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false; longFired = false
+                held = hit(e.x / k, e.y / k); postDelayed(hold, 220)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > ViewConfiguration.get(context).scaledTouchSlop) {
+                    moved = true; removeCallbacks(hold)
+                }
+                if (moved && !longFired) held?.let { it.x += (e.x - lastX) / k; it.y += (e.y - lastY) / k; invalidate() }
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(hold)
+                if (!moved && !longFired) held?.let { it.s = if (it.s > size.w * .5f) size.w * .1f else it.s * 1.3f; invalidate() }
+            }
+            MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
         }
-        override fun onLongPress(e: MotionEvent) {
-            val s = held
-            val i = slotAt(e.x / k, e.y / k)
-            if (s == null && (i == null || photos[i] == null)) return
-            PopupMenu(context, this@BoothView).apply {
-                menu.add("Hapus")
-                setOnMenuItemClickListener { if (s != null) stickers.remove(s) else photos[i!!] = null; invalidate(); true }
-            }.show()
-        }
-    })
+    }
     init {
-        setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
+        setOnTouchListener { _, e -> touch(e); true }
         setOnDragListener { _, e ->
             if (e.action == DragEvent.ACTION_DROP) {
                 val x = e.x / k; val y = e.y / k
@@ -70,7 +93,7 @@ class BoothView(c: Context, val size: Size, val photos: Array<Bitmap?>, val stic
     private fun render(c: Canvas, scale: Float) {
         c.save(); c.scale(scale / 100, scale / 100) // 1 cm = 100 unit
         fun r(f: RectF) = RectF(f.left * 100, f.top * 100, f.right * 100, f.bottom * 100)
-        paint.color = Color.rgb(242, 155, 184)
+        paint.color = Color.rgb(95, 211, 243)
         c.drawRect(0f, 0f, size.w * 100, size.h * 100, paint)
         for (i in 0 until size.count) {
             val d = r(size.slot(i))
@@ -88,9 +111,9 @@ class BoothView(c: Context, val size: Size, val photos: Array<Bitmap?>, val stic
         for (s in stickers) { paint.textSize = s.s * 100; c.drawText(s.text, s.x * 100, s.y * 100 + s.s * 35, paint) }
         c.restore()
     }
-    fun export(): Bitmap { // 300 dpi
-        val b = Bitmap.createBitmap((size.w * 118).toInt(), (size.h * 118).toInt(), Bitmap.Config.ARGB_8888)
-        render(Canvas(b), 118f)
+    fun export(dpc: Float = 118f): Bitmap { // 118 = 300 dpi
+        val b = Bitmap.createBitmap((size.w * dpc).toInt(), (size.h * dpc).toInt(), Bitmap.Config.ARGB_8888)
+        render(Canvas(b), dpc)
         return b
     }
 }
