@@ -18,14 +18,19 @@ class Effects(private val context: Context) {
     var effect = 0
     var face = 0
     val active get() = effect != 0 || face != 0
-    private val detector by lazy {
+    private fun landmarker(mode: RunningMode, faces: Int) =
         FaceLandmarker.createFromOptions(context, FaceLandmarker.FaceLandmarkerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
-            .setRunningMode(RunningMode.IMAGE).setNumFaces(5).build())
-    }
+            .setRunningMode(mode).setNumFaces(faces).build())
+    private val detector by lazy { landmarker(RunningMode.IMAGE, 5) }
+    // pratinjau: mode VIDEO melacak wajah antar frame, jauh lebih ringan
+    private val tracker by lazy { landmarker(RunningMode.VIDEO, 2) }
+    private fun faces(src: Bitmap, time: Long?) = BitmapImageBuilder(src).build().let {
+        if (time == null) detector.detect(it) else tracker.detectForVideo(it, time)
+    }.faceLandmarks()
 
     // src sudah dicerminkan; hasilnya bitmap baru
-    @Synchronized fun apply(src: Bitmap): Bitmap {
+    @Synchronized fun apply(src: Bitmap, time: Long? = null): Bitmap {
         val w = src.width; val h = src.height
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -54,7 +59,7 @@ class Effects(private val context: Context) {
             5 -> c.drawBitmap(Bitmap.createScaledBitmap(src, 64, max(1, 64 * h / w), true), null, all, Paint())
             6 -> { c.save(); c.scale(-1f, 1f, w / 2f, 0f); c.clipRect(w / 2, 0, w, h); c.drawBitmap(src, 0f, 0f, null); c.restore() }
         }
-        if (face != 0) for (l in detector.detect(BitmapImageBuilder(src).build()).faceLandmarks()) {
+        if (face != 0) for (l in faces(src, time)) {
             fun pt(i: Int) = PointF(l[i].x() * w, l[i].y() * h)
             fun mid(i: Int, j: Int) = PointF((pt(i).x + pt(j).x) / 2, (pt(i).y + pt(j).y) / 2)
             val (a, b) = listOf(mid(33, 133), mid(362, 263)).sortedBy { it.x }
