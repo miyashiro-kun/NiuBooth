@@ -1,0 +1,16 @@
+name: PC Manual Build
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install -r pc/requirements.txt
+      - run: curl -fL -o pc/gesture_recognizer.task https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task
+        shell: bash
+      - run: python -c "import sys; sys.path.insert(0,'pc'); from booth import icon; icon().save('pc/icon.ico')"
+      - run: pyinstaller --onefile --windowed --name PhotoBooth --icon pc/icon.ico --collect-all mediapipe --add-data "pc/gesture_recognizer.task;." --add-data "pc/icon.ico;." pc/booth.py
+      - uses: actions/upload-artifact@v4
+        with: { name: photobooth-windows, path: dist/PhotoBooth.exe }
