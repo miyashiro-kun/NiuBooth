@@ -239,7 +239,7 @@ class MainActivity : ComponentActivity() {
                 }
         }
         fun snap() {
-            capture.takePicture(ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageCapturedCallback() {
+            capture.takePicture(worker, object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(p: ImageProxy) {
                     val raw = p.toBitmap()
                     val z = minOf(1f, 1600f / maxOf(raw.width, raw.height))
@@ -247,14 +247,16 @@ class MainActivity : ComponentActivity() {
                     val plain = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
                     val b = if (fx.active) fx.apply(plain) else plain
                     p.close()
-                    if (!onCamera) return
-                    val index = if (retake in shots.indices) retake.also { shots[it] = b } else shots.size.also { shots.add(b) }
-                    retake = -1
-                    refresh()
-                    sound.play(MediaActionSound.SHUTTER_CLICK)
-                    fly(b, index)
+                    ui.post {
+                        if (!onCamera) return@post
+                        val index = if (retake in shots.indices) retake.also { shots[it] = b } else shots.size.also { shots.add(b) }
+                        retake = -1
+                        refresh()
+                        sound.play(MediaActionSound.SHUTTER_CLICK)
+                        fly(b, index)
+                    }
                 }
-                override fun onError(e: ImageCaptureException) { busy = false; toast("Gagal: ${e.message}") }
+                override fun onError(e: ImageCaptureException) { ui.post { busy = false; toast("Gagal: ${e.message}") } }
             })
         }
         fun countdown(n: Int) {
@@ -301,19 +303,23 @@ class MainActivity : ComponentActivity() {
 
         var last = 0L
         var palm = 0
+        var drawn = 0L
         val analysis = ImageAnalysis.Builder().setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build()
         analysis.setAnalyzer(worker) { p ->
             val now = SystemClock.uptimeMillis()
             val gesture = now - last > 300 && !busy
-            if (gesture || fx.active) {
+            val draw = fx.active && now - drawn >= 66 // maks. 15 fps
+            if (gesture || draw) {
                 val raw = p.toBitmap()
-                val m = Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()) }
+                val z = minOf(1f, 480f / maxOf(raw.width, raw.height))
+                val m = Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()); postScale(z, z) }
                 val b = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-                if (fx.active) {
+                if (draw) {
+                    drawn = now
                     val mirror = Matrix().apply { postScale(-1f, 1f) }
-                    val shown = fx.apply(Bitmap.createBitmap(b, 0, 0, b.width, b.height, mirror, true))
+                    val shown = fx.apply(Bitmap.createBitmap(b, 0, 0, b.width, b.height, mirror, true), now)
                     ui.post { if (onCamera) live.setImageBitmap(if (fx.active) shown else null) }
-                } else ui.post { live.setImageDrawable(null) }
+                } else if (!fx.active) ui.post { live.setImageDrawable(null) }
                 if (gesture) {
                     last = now
                     val found = recognizer.recognizeForVideo(BitmapImageBuilder(b).build(), now)
