@@ -1,0 +1,9 @@
+<resources>
+  <style name="App" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorAccent">#E0527A</item></style>
+  <style name="Splash" parent="Theme.SplashScreen">
+    <item name="windowSplashScreenBackground">#F29BB8</item>
+    <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
+    <item name="windowSplashScreenAnimationDuration">900</item>
+    <item name="postSplashScreenTheme">@style/App</item>
+  </style>
+</resources>
