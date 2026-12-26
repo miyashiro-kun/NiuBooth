@@ -8,9 +8,10 @@ android {
     val ks = System.getenv("KEYSTORE_FILE")
     if (ks != null) signingConfigs.create("rilis") {
         storeFile = file(ks); storePassword = System.getenv("KEYSTORE_PASSWORD")
-        keyAlias = System.getenv("KEY_ALIAS"); keyPassword = System.getenv("KEY_PASSWORD") }
+        keyAlias = System.getenv("KEY_ALIAS"); keyPassword = System.getenv("KEY_PASSWORD")
+        enableV1Signing = true; enableV2Signing = true; enableV3Signing = true }
     buildTypes { release { signingConfig = signingConfigs.getByName(if (ks != null) "rilis" else "debug") } }
-    androidResources { noCompress += "task" }
+    androidResources { noCompress += listOf("task", "tflite") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
@@ -32,5 +33,9 @@ tasks.register("downloadGestureModel") { doLast {
     if (!f.exists()) { f.parentFile.mkdirs()
         URL("https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task")
             .openStream().use { i -> f.outputStream().use { i.copyTo(it) } } }
+    val seg = file("src/main/assets/selfie_segmenter.tflite")
+    if (!seg.exists()) { seg.parentFile.mkdirs()
+        URL("https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square/resolve/main/selfie_segmenter.tflite")
+            .openStream().use { i -> seg.outputStream().use { i.copyTo(it) } } }
 } }
 tasks.named("preBuild") { dependsOn("downloadGestureModel") }
