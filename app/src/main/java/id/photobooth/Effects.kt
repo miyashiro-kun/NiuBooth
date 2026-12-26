@@ -3,9 +3,13 @@ package id.photobooth
 import android.content.Context
 import android.graphics.*
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
+import java.io.File
+import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
@@ -14,10 +18,13 @@ val EFFECTS = listOf("Normal", "Mono", "Jadul", "Neon", "Pop Art", "Piksel", "Ke
 private val STIKER = listOf("neko", "kelinci", "kacamata", "mahkota", "anjing", "rusa", "badut", "gentleman", "iblis", "malaikat")
 val FACES = listOf("Tanpa", "Nekomimi", "Kelinci", "Kacamata", "Mahkota", "Anjing", "Rusa", "Badut", "Gentleman", "Iblis", "Malaikat") + MODEL_NAMES
 
+val BACKGROUNDS = listOf("Asli", "Blur", "Studio", "Pantai", "Malam", "Pink")
+
 class Effects(private val context: Context) {
     var effect = 0
     var face = 0
-    val active get() = effect != 0 || face != 0
+    var bg = 0 // indeks BACKGROUNDS, selebihnya gambar unggahan admin
+    val active get() = effect != 0 || face != 0 || bg != 0
     private fun landmarker(mode: RunningMode, faces: Int) =
         FaceLandmarker.createFromOptions(context, FaceLandmarker.FaceLandmarkerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
@@ -30,7 +37,8 @@ class Effects(private val context: Context) {
     }.faceLandmarks()
 
     // src sudah dicerminkan; hasilnya bitmap baru
-    @Synchronized fun apply(src: Bitmap, time: Long? = null): Bitmap {
+    @Synchronized fun apply(input: Bitmap, time: Long? = null): Bitmap {
+        val src = if (bg == 0) input else replaceBackground(input)
         val w = src.width; val h = src.height
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -85,6 +93,75 @@ class Effects(private val context: Context) {
             c.drawBitmap(model3d.render(model, w, h, x + y + z, mata, size, light), 0f, 0f, null)
         }
         return out
+    }
+
+    private val segmenter by lazy {
+        ImageSegmenter.createFromOptions(context, ImageSegmenter.ImageSegmenterOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("selfie_segmenter.tflite").build())
+            .setRunningMode(RunningMode.IMAGE).setOutputConfidenceMasks(true).setOutputCategoryMask(false).build())
+    }
+    private val customs = HashMap<String, Bitmap?>()
+
+    private fun replaceBackground(input: Bitmap): Bitmap {
+        val w = input.width; val h = input.height
+        // mask terakhir = peluang piksel adalah orang
+        val mask = segmenter.segment(BitmapImageBuilder(input).build()).confidenceMasks().get().last()
+        val values = ByteBufferExtractor.extract(mask).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val alpha = IntArray(mask.width * mask.height) { (((values.get(it) - .3f) / .4f).coerceIn(0f, 1f) * 255).toInt() shl 24 }
+        val person = Bitmap.createBitmap(alpha, mask.width, mask.height, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        backdrop(c, input)
+        c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), null)
+        c.drawBitmap(input, 0f, 0f, null)
+        c.drawBitmap(person, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        c.restore()
+        return out
+    }
+
+    private fun backdrop(c: Canvas, input: Bitmap) {
+        val w = input.width.toFloat(); val h = input.height.toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        fun sky(top: Int, bottom: Int) {
+            p.shader = LinearGradient(0f, 0f, 0f, h, top, bottom, Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, h, p); p.shader = null
+        }
+        when (bg) {
+            1 -> {
+                val small = Bitmap.createScaledBitmap(input, max(1, input.width / 24), max(1, input.height / 24), true)
+                c.drawBitmap(small, null, RectF(0f, 0f, w, h), p)
+            }
+            2 -> {
+                p.shader = RadialGradient(w / 2, h * .4f, max(w, h) * .75f, 0xFFF4F4F4.toInt(), 0xFF6E6E78.toInt(), Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, w, h, p)
+            }
+            3 -> {
+                sky(0xFF4FC3F7.toInt(), 0xFFE1F5FE.toInt())
+                p.color = 0xFFFFE066.toInt(); c.drawCircle(w * .8f, h * .15f, w * .09f, p)
+                p.color = 0xFF0288D1.toInt(); c.drawRect(0f, h * .58f, w, h * .75f, p)
+                p.color = 0xFFF2D49B.toInt(); c.drawRect(0f, h * .75f, w, h, p)
+            }
+            4 -> {
+                sky(0xFF050522.toInt(), 0xFF3B1F6B.toInt())
+                val r = java.util.Random(7) // tetap, supaya bintang tidak berkedip
+                p.color = Color.WHITE
+                repeat(90) { c.drawCircle(r.nextFloat() * w, r.nextFloat() * h, w * (.002f + r.nextFloat() * .004f), p) }
+            }
+            5 -> {
+                sky(0xFFFF9AC1.toInt(), 0xFFFFE3EE.toInt())
+                p.color = 0x55FFFFFF
+                for (i in 0..7) for (j in 0..10) c.drawCircle((i + j % 2 * .5f) * w / 7, j * h / 10, w * .025f, p)
+            }
+            else -> {
+                val f = File(context.filesDir, "bg").listFiles()?.sortedBy { it.name }?.getOrNull(bg - BACKGROUNDS.size)
+                val b = f?.let { customs.getOrPut(it.path) { BitmapFactory.decodeFile(it.path) } }
+                if (b == null) c.drawBitmap(input, 0f, 0f, null)
+                else {
+                    val z = max(w / b.width, h / b.height)
+                    c.drawBitmap(b, null, RectF((w - b.width * z) / 2, (h - b.height * z) / 2, (w + b.width * z) / 2, (h + b.height * z) / 2), p)
+                }
+            }
+        }
     }
 
     private val model3d by lazy { Model3D(context) }

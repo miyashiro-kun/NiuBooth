@@ -1,6 +1,7 @@
 package id.photobooth
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.*
@@ -27,6 +28,9 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -79,10 +83,29 @@ class MainActivity : ComponentActivity() {
                 setOnClickListener { confirmDelete(f) { adminPage() } }
             })))
         }
-        show(page(title("Kustom bingkai"), label("Ketuk bingkai untuk menghapus", 13f), fill(ScrollView(this).apply { addView(list) }),
+        files("bg").forEachIndexed { i, f ->
+            list.addView(spaced(button("Background ${i + 1} (ketuk untuk hapus)", true) { confirmDelete(f) { adminPage() } }))
+        }
+        list.addView(spaced(button("+ Upload background", true) { pickBg.launch("image/*") }))
+        list.addView(spaced(button("Teks acara & tanggal", true) { eventDialog() }))
+        list.addView(spaced(button(if (kiosk) "Matikan mode kiosk" else "Aktifkan mode kiosk", true) {
+            settings.edit().putBoolean("kiosk", !kiosk).apply(); applyKiosk(); adminPage()
+        }))
+        show(page(title("Pengaturan admin"), label("Ketuk bingkai untuk menghapus", 13f), fill(ScrollView(this).apply { addView(list) }),
             spaced(button("+ Upload template") { pickFrame = true; picker.launch("image/*") }),
             nav({ menu() }))) { menu() }
     }
+
+    private val settings by lazy { getSharedPreferences("admin", MODE_PRIVATE) }
+    private val kiosk get() = settings.getBoolean("kiosk", false)
+    private var timer = 0 // detik, 0 = langsung jepret
+    private var target = 4 // jumlah foto mode otomatis
+    private var burst = 0 // sisa jepretan otomatis
+    @Volatile private var recording = false
+    private val pickBg = registerForActivityResult(GetContent()) { uri: Uri? ->
+        uri?.let { loadImage(this, it, 1600) }?.let { store("bg", it); adminPage() }
+    }
+    private val saveGif = registerForActivityResult(CreateDocument("image/gif")) { uri: Uri? -> copyTo(uri) }
 
     private var retake = -1
     private var dir = 1
@@ -104,12 +127,39 @@ class MainActivity : ComponentActivity() {
     private val fx by lazy { Effects(this) }
     private val permission = registerForActivityResult(RequestPermission()) { if (it) camera() else toast("Izin kamera ditolak") }
     private val saveAs = registerForActivityResult(CreateDocument("image/jpeg")) { uri: Uri? ->
+        copyTo(uri)
+    }
+
+    private fun copyTo(uri: Uri?) {
         val f = current
         if (uri != null && f != null) {
             contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
             toast("Tersimpan")
         }
     }
+
+    private fun locked() = getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+    private fun applyKiosk() {
+        if (kiosk) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!locked()) startLockTask()
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (locked()) stopLockTask()
+        }
+    }
+    private fun eventDialog() {
+        val input = EditText(this).apply { hint = "mis. Ulang Tahun Niu"; setText(settings.getString("event", "")) }
+        val date = CheckBox(this).apply { text = "Tampilkan tanggal"; isChecked = settings.getBoolean("date", false) }
+        MaterialAlertDialogBuilder(this).setTitle("Teks acara (bingkai bawaan)")
+            .setView(column(input, date).apply { setPadding(dp(20), dp(8), dp(20), 0) })
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Simpan") { _, _ ->
+                settings.edit().putString("event", input.text.toString().trim()).putBoolean("date", date.isChecked).apply()
+            }.show()
+    }
+    private fun caption() = settings.getString("event", "") ?: ""
+    private fun today() = if (settings.getBoolean("date", false)) SimpleDateFormat("d MMMM yyyy", Locale("id", "ID")).format(Date()) else ""
 
     override fun onCreate(b: Bundle?) {
         val start = SystemClock.uptimeMillis()
@@ -119,6 +169,7 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() { dir = -1; back() }
         })
         menu()
+        if (kiosk) window.decorView.post { applyKiosk() }
     }
 
     // ---- helper UI ----
@@ -155,7 +206,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun fill(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
     private fun show(v: View, onBack: () -> Unit) {
-        if (onCamera) { onCamera = false; provider?.unbindAll(); ui.removeCallbacksAndMessages(null); busy = false }
+        if (onCamera) { onCamera = false; provider?.unbindAll(); ui.removeCallbacksAndMessages(null); busy = false; burst = 0; recording = false }
         back = onBack; toastAnchor = null; setContentView(v)
         v.alpha = 0f; v.translationX = dir * dp(96).toFloat()
         v.animate().alpha(1f).translationX(0f).setDuration(350).setInterpolator(DecelerateInterpolator(2f))
@@ -173,8 +224,8 @@ class MainActivity : ComponentActivity() {
         show(column(label("Photo Booth", 36f), label("Abadikan momen serumu ✨"), spaced(hero),
             fill(View(this)),
             spaced(button("Mulai Foto") { shots.clear(); retake = -1; camera() }),
-            spaced(button("Kustom Bingkai (admin)", true) { askPin() }),
-            button("Gallery", true) { gallery() })) { finish() }
+            spaced(button("Pengaturan (admin)", true) { askPin() }),
+            button("Gallery", true) { gallery() })) { if (!kiosk) finish() }
     }
 
     private fun gallery() {
@@ -216,6 +267,7 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+        var nextShot: () -> Unit = {}
         fun fly(b: Bitmap, index: Int) {
             val flash = View(this).apply { setBackgroundColor(Color.WHITE) }
             root.addView(flash)
@@ -235,7 +287,7 @@ class MainActivity : ComponentActivity() {
                         .translationX(stack.left + thumb.left + thumb.width / 2f - shot.left - shot.width / 2f)
                         .translationY(stack.top + thumb.top + thumb.height / 2f - shot.top - shot.height / 2f)
                         .scaleX(z).scaleY(z).rotation(0f)
-                        .withEndAction { thumb.alpha = 1f; root.removeView(shot); busy = false }
+                        .withEndAction { thumb.alpha = 1f; root.removeView(shot); busy = false; if (burst > 0 && --burst > 0) nextShot() }
                 }
         }
         fun snap() {
@@ -256,19 +308,45 @@ class MainActivity : ComponentActivity() {
                         fly(b, index)
                     }
                 }
-                override fun onError(e: ImageCaptureException) { ui.post { busy = false; toast("Gagal: ${e.message}") } }
+                override fun onError(e: ImageCaptureException) { ui.post { busy = false; burst = 0; toast("Gagal: ${e.message}") } }
             })
         }
-        fun countdown(n: Int) {
-            if (n == 0) { count.text = ""; snap(); return }
+        fun countdown(n: Int, then: () -> Unit) {
+            if (n == 0) { count.text = ""; then(); return }
             busy = true; count.text = "$n"
-            ui.postDelayed({ countdown(n - 1) }, 1000)
+            ui.postDelayed({ countdown(n - 1, then) }, 1000)
+        }
+        fun jeda() = if (timer > 0) timer else 3
+        nextShot = { countdown(jeda()) { snap() } }
+        fun auto() {
+            if (burst > 0) { burst = 0; toast("Otomatis berhenti setelah foto ini") }
+            else if (!busy) { retake = -1; burst = target; nextShot() }
+        }
+
+        val clip = mutableListOf<Bitmap>() // hanya disentuh di thread worker
+        fun boomerang() {
+            if (busy) return
+            countdown(jeda()) {
+                count.text = "●"; busy = true
+                worker.execute { clip.clear(); recording = true }
+            }
+        }
+        fun finishClip(frames: List<Bitmap>) {
+            count.text = ""; toast("Membuat GIF…")
+            val f = File(getExternalFilesDir(null), "booth_${System.currentTimeMillis()}.gif")
+            kotlin.concurrent.thread {
+                val w = frames[0].width; val h = frames[0].height
+                val pixels = frames.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) } }
+                // maju lalu mundur
+                f.outputStream().buffered().use { Gif.write(it, w, h, pixels + pixels.subList(1, pixels.size - 1).reversed(), 10) }
+                ui.post { if (onCamera) output(f) { camera() } }
+            }
         }
 
         val bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             addView(button("◀", true) { dir = -1; menu() })
-            addView(button("⬤") { if (!busy) { busy = true; snap() } }.apply {
+            addView(button("⬤") { if (!busy) { if (timer == 0) { busy = true; snap() } else countdown(timer) { snap() } } }.apply {
                 textSize = 30f; insetTop = 0; insetBottom = 0; setPadding(0, 0, 0, 0); cornerRadius = dp(40)
                 layoutParams = LinearLayout.LayoutParams(dp(80), dp(80)).apply { marginStart = dp(24); marginEnd = dp(24) }
             })
@@ -287,12 +365,23 @@ class MainActivity : ComponentActivity() {
             }
             mark(selected); addView(row)
         }
-        val fxMenu = column(chips(EFFECTS, fx.effect) { fx.effect = it }, chips(FACES, fx.face) { fx.face = it })
+        val backgrounds = BACKGROUNDS + files("bg").indices.map { "Custom ${it + 1}" }
+        if (fx.bg >= backgrounds.size) fx.bg = 0
+        val timers = listOf(0, 3, 5, 10)
+        val counts = listOf(3, 4, 6)
+        val fxMenu = column(chips(EFFECTS, fx.effect) { fx.effect = it }, chips(FACES, fx.face) { fx.face = it },
+            chips(backgrounds, fx.bg) { fx.bg = it },
+            chips(listOf("Tanpa timer", "3 dtk", "5 dtk", "10 dtk"), timers.indexOf(timer)) { timer = timers[it] },
+            chips(counts.map { "Otomatis $it foto" }, counts.indexOf(target)) { target = counts[it] })
             .apply { setPadding(0, 0, 0, dp(8)); visibility = View.GONE }
         bar.setPadding(0, 0, 0, 0)
-        val content = column(fxMenu, button("✨ Efek & filter wajah", true) {
-            fxMenu.visibility = if (fxMenu.visibility == View.GONE) View.VISIBLE else View.GONE
-        }, bar).apply { setPadding(dp(12), dp(8), dp(12), dp(12)) }
+        val tools = LinearLayout(this).apply {
+            fun add(t: String, f: () -> Unit) = addView(button(t, true, f).apply { textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
+            add("✨ Efek") { fxMenu.visibility = if (fxMenu.visibility == View.GONE) View.VISIBLE else View.GONE }
+            add("⚡ Otomatis") { auto() }
+            add("🎞 GIF") { boomerang() }
+        }
+        val content = column(fxMenu, tools, bar).apply { setPadding(dp(12), dp(8), dp(12), dp(12)) }
         val panel = card(content, 0xE6F5FCFF.toInt())
         root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(24)) })
         show(root) { menu() }
@@ -304,28 +393,43 @@ class MainActivity : ComponentActivity() {
         var last = 0L
         var palm = 0
         var drawn = 0L
+        var grabbed = 0L
         val analysis = ImageAnalysis.Builder().setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build()
         analysis.setAnalyzer(worker) { p ->
             val now = SystemClock.uptimeMillis()
             val gesture = now - last > 300 && !busy
             val draw = fx.active && now - drawn >= 66 // maks. 15 fps
-            if (gesture || draw) {
+            val grab = recording && now - grabbed >= 100
+            if (gesture || draw || grab) {
                 val raw = p.toBitmap()
                 val z = minOf(1f, 480f / maxOf(raw.width, raw.height))
                 val m = Matrix().apply { postRotate(p.imageInfo.rotationDegrees.toFloat()); postScale(z, z) }
                 val b = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-                if (draw) {
-                    drawn = now
+                if (draw || grab) {
                     val mirror = Matrix().apply { postScale(-1f, 1f) }
-                    val shown = fx.apply(Bitmap.createBitmap(b, 0, 0, b.width, b.height, mirror, true), now)
-                    ui.post { if (onCamera) live.setImageBitmap(if (fx.active) shown else null) }
-                } else if (!fx.active) ui.post { live.setImageDrawable(null) }
+                    val mirrored = Bitmap.createBitmap(b, 0, 0, b.width, b.height, mirror, true)
+                    val shown = if (fx.active) fx.apply(mirrored, now) else mirrored
+                    if (draw) {
+                        drawn = now
+                        ui.post { if (onCamera) live.setImageBitmap(if (fx.active) shown else null) }
+                    }
+                    if (grab) {
+                        grabbed = now
+                        clip.add(shown)
+                        if (clip.size == 12) {
+                            recording = false
+                            val frames = clip.toList(); clip.clear()
+                            ui.post { if (onCamera) finishClip(frames) }
+                        }
+                    }
+                }
+                if (!fx.active) ui.post { live.setImageDrawable(null) }
                 if (gesture) {
                     last = now
                     val found = recognizer.recognizeForVideo(BitmapImageBuilder(b).build(), now)
                         .gestures().any { it.firstOrNull()?.categoryName() == "Open_Palm" }
                     palm = if (found) palm + 1 else 0
-                    if (palm >= 2) { palm = 0; ui.post { if (onCamera && !busy) countdown(3) } }
+                    if (palm >= 2) { palm = 0; ui.post { if (onCamera && !busy) countdown(jeda()) { snap() } } }
                 }
             }
             p.close()
@@ -358,7 +462,7 @@ class MainActivity : ComponentActivity() {
             heights[n] += img.height.toFloat() / img.width + .4f
             cols[n].addView(spaced(c))
         }
-        SIZES.forEach { s -> add(standardFrame(s, 30f), "${s.name} cm, ${s.count} foto") { size = s; standardFrame(s, 118f) } }
+        SIZES.forEach { s -> add(standardFrame(s, 30f, caption(), today()), "${s.name} cm, ${s.count} foto") { size = s; standardFrame(s, 118f, caption(), today()) } }
         files("frames").forEach { f ->
             val small = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@forEach
             add(small, "Bingkai custom") { BitmapFactory.decodeFile(f.path) }
@@ -412,17 +516,21 @@ class MainActivity : ComponentActivity() {
     private fun output(f: File, onBack: () -> Unit) {
         current = f
         val b = BitmapFactory.decodeFile(f.path)
+        val gif = f.extension == "gif"
         val image = ImageView(this).apply { setImageBitmap(b) }
+        if (gif && Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeDrawable(ImageDecoder.createSource(f)).let {
+            image.setImageDrawable(it); (it as? android.graphics.drawable.Animatable)?.start()
+        }
         show(column(fill(image),
             button("Print (WiFi / USB)") {
                 PrintHelper(this).apply { scaleMode = PrintHelper.SCALE_MODE_FIT }.printBitmap(f.name, b)
             },
-            button("Save As (termasuk flashdisk USB)", true) { saveAs.launch(f.name) },
+            button("Save As (termasuk flashdisk USB)", true) { (if (gif) saveGif else saveAs).launch(f.name) },
             button("Share", true) {
                 val uri = FileProvider.getUriForFile(this, "id.photobooth.files", f)
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/jpeg")
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if (gif) "image/gif" else "image/jpeg")
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Bagikan"))
             },
-            nav(onBack, "Menu utama") { menu() })) { onBack() }
+            nav(onBack, "Menu utama") { menu() }).also { if (gif) it.getChildAt(1).visibility = View.GONE }) { onBack() }
     }
 }

@@ -30,12 +30,19 @@ class Frame(val img: Bitmap, val holes: List<Hole>)
 class Shot(val b: Bitmap, var z: Float = 1f, var dx: Float = 0f, var dy: Float = 0f)
 class Sticker(val img: Bitmap, var x: Float, var y: Float, var s: Float, var rot: Float = 0f)
 
-fun standardFrame(s: Size, dpc: Float): Bitmap {
+fun standardFrame(s: Size, dpc: Float, title: String = "", date: String = ""): Bitmap {
     val b = Bitmap.createBitmap((s.w * dpc).toInt(), (s.h * dpc).toInt(), Bitmap.Config.ARGB_8888)
     val c = Canvas(b)
     c.drawColor(Color.rgb(95, 211, 243))
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = s.h * dpc * .04f }
-    c.drawText("♥ Photo Booth ♥", b.width / 2f, b.height * .965f, p)
+    fun line(t: String, size: Float, y: Float) {
+        p.textSize = s.h * dpc * size
+        val wide = p.measureText(t)
+        if (wide > b.width * .9f) p.textSize *= b.width * .9f / wide
+        c.drawText(t, b.width / 2f, b.height * y, p)
+    }
+    val head = title.ifBlank { "♥ Photo Booth ♥" }
+    if (date.isEmpty()) line(head, .04f, .965f) else { line(head, .035f, .935f); line(date, .025f, .975f) }
     p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     for (i in 0 until s.count) s.slot(i).let { c.drawRect(it.left * dpc, it.top * dpc, it.right * dpc, it.bottom * dpc, p) }
     return b
