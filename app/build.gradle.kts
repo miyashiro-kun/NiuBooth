@@ -18,14 +18,15 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.1")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.print:print:1.0.0")
     for (m in listOf("camera2", "lifecycle", "view")) implementation("androidx.camera:camera-$m:1.3.4")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
 }
-tasks.register("model") { doLast {
+tasks.register("downloadGestureModel") { doLast {
     val f = file("src/main/assets/gesture_recognizer.task")
     if (!f.exists()) { f.parentFile.mkdirs()
         URL("https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task")
             .openStream().use { i -> f.outputStream().use { i.copyTo(it) } } }
 } }
-tasks.named("preBuild") { dependsOn("model") }
+tasks.named("preBuild") { dependsOn("downloadGestureModel") }

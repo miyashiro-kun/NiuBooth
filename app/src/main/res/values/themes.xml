@@ -1,5 +1,5 @@
 <resources>
-  <style name="App" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorAccent">#E0527A</item></style>
+  <style name="App" parent="Theme.Material3.Light.NoActionBar"><item name="colorPrimary">#B0305C</item><item name="colorOnPrimary">#FFFFFF</item><item name="colorPrimaryContainer">#FFD9E2</item><item name="colorOnPrimaryContainer">#3F001B</item><item name="colorSecondaryContainer">#FFD9E2</item><item name="colorSurface">#FFF8F8</item><item name="colorOnSurface">#22191B</item><item name="colorSurfaceContainerHighest">#F5E4E7</item><item name="colorOutline">#857377</item><item name="android:windowBackground">#FFF8F8</item><item name="android:statusBarColor">#FFF8F8</item><item name="android:windowLightStatusBar">true</item></style>
   <style name="Splash" parent="Theme.SplashScreen">
     <item name="windowSplashScreenBackground">#F29BB8</item>
     <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>

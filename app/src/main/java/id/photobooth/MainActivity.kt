@@ -17,6 +17,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.print.PrintHelper
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
@@ -64,10 +67,21 @@ class MainActivity : ComponentActivity() {
     // ---- helper UI ----
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
+    private fun button(t: String, outlined: Boolean = false, f: () -> Unit): MaterialButton {
+        val b = if (outlined) MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle) else MaterialButton(this)
+        return b.apply { text = t; textSize = 16f; minHeight = dp(56); cornerRadius = dp(28); setOnClickListener { f() } }
+    }
+    private fun label(t: String, sp: Float = 16f) = TextView(this).apply {
+        text = t; textSize = sp; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(8))
+        if (sp > 20f) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private fun card(v: View, color: Int = 0xFFFFECEF.toInt()) = MaterialCardView(this).apply {
+        radius = dp(24).toFloat(); strokeWidth = 0; setCardBackgroundColor(color); addView(v)
+    }
+    private fun spaced(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) } }
     private fun column(vararg v: View) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(16), dp(32), dp(16), dp(16)); v.forEach { addView(it) }
+        setPadding(dp(20), dp(24), dp(20), dp(20)); v.forEach { addView(it) }
     }
     private fun fill(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
     private fun show(v: View, onBack: () -> Unit) {
@@ -75,21 +89,24 @@ class MainActivity : ComponentActivity() {
         back = onBack; setContentView(v)
     }
 
-    private fun menu() = show(column(
-        TextView(this).apply { text = "📸 Photo Booth"; textSize = 32f; setPadding(0, dp(120), 0, dp(40)) },
-        button("Mulai Foto") { shots.clear(); retake = -1; camera() },
-        button("Gallery") { gallery() })) { finish() }
+    private fun menu() {
+        val hero = card(label("📸", 96f).apply { setPadding(0, dp(48), 0, dp(48)) }, 0xFFFFD9E2.toInt())
+        show(column(label("Photo Booth", 36f), label("Abadikan momen serumu ✨"), spaced(hero),
+            fill(View(this)),
+            spaced(button("Mulai Foto") { shots.clear(); retake = -1; camera() }),
+            button("Gallery", true) { gallery() })) { finish() }
+    }
 
     private fun gallery() {
         val files = getExternalFilesDir(null)?.listFiles()?.sortedByDescending { it.name } ?: emptyList()
         val grid = GridLayout(this).apply { columnCount = 3 }
-        for (f in files) grid.addView(ImageView(this).apply {
+        for (f in files) grid.addView(card(ImageView(this).apply {
             setImageBitmap(BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }))
-            layoutParams = ViewGroup.LayoutParams(resources.displayMetrics.widthPixels / 3 - dp(12), dp(160))
+            layoutParams = ViewGroup.LayoutParams(resources.displayMetrics.widthPixels / 3 - dp(22), dp(160))
             setOnClickListener { output(f) }
-        })
-        val title = TextView(this).apply { text = if (files.isEmpty()) "Belum ada foto" else "Gallery"; textSize = 20f }
-        show(column(title, ScrollView(this).apply { addView(grid) })) { menu() }
+        }).apply { layoutParams = GridLayout.LayoutParams().apply { setMargins(dp(4), dp(4), dp(4), dp(4)) } })
+        val title = label(if (files.isEmpty()) "Belum ada foto" else "Gallery", 28f)
+        show(column(title, fill(ScrollView(this).apply { addView(grid) }), button("Kembali", true) { menu() })) { menu() }
     }
 
     // ---- kamera ----
@@ -109,7 +126,7 @@ class MainActivity : ComponentActivity() {
                     setBackgroundColor(Color.WHITE)
                     layoutParams = LinearLayout.LayoutParams(dp(60), dp(80)).apply { bottomMargin = dp(6) }
                     setOnClickListener {
-                        AlertDialog.Builder(this@MainActivity)
+                        MaterialAlertDialogBuilder(this@MainActivity)
                             .setView(ImageView(this@MainActivity).apply { setImageBitmap(b); adjustViewBounds = true })
                             .setPositiveButton("Retake") { _, _ -> retake = i; toast("Jepret ulang foto ${i + 1}") }
                             .setNegativeButton("Hapus") { _, _ -> shots.removeAt(i); retake = -1; refresh() }
@@ -150,13 +167,17 @@ class MainActivity : ComponentActivity() {
 
         val bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            addView(button("⬤") { if (!busy) { busy = true; snap() } }.apply { textSize = 32f })
+            addView(button("⬤") { if (!busy) { busy = true; snap() } }.apply {
+                textSize = 30f; insetTop = 0; insetBottom = 0; setPadding(0, 0, 0, 0); cornerRadius = dp(40)
+                layoutParams = LinearLayout.LayoutParams(dp(80), dp(80)).apply { marginEnd = dp(24) }
+            })
             addView(button("Next ▶") { if (shots.isEmpty()) toast("Ambil foto dulu") else sizes() })
         }
         root.addView(preview)
         root.addView(stack, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         root.addView(count, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(24) })
+        bar.setPadding(dp(16), dp(16), dp(16), dp(16))
+        root.addView(card(bar, 0xE6FFF8F8.toInt()), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16), 0, dp(16), dp(24)) })
         show(root) { menu() }
         onCamera = true
         refresh()
@@ -194,11 +215,15 @@ class MainActivity : ComponentActivity() {
     // ---- ukuran, bingkai, aksesoris ----
     private fun sizes() {
         var pick = 0
-        val group = RadioGroup(this)
-        SIZES.forEachIndexed { i, s -> group.addView(RadioButton(this).apply { id = i + 1; text = "${s.name} cm, ${s.count} foto" }) }
-        group.check(1)
-        group.setOnCheckedChangeListener { _, id -> pick = id - 1 }
-        show(column(TextView(this).apply { text = "Pilih ukuran"; textSize = 22f }, group,
+        val cards = mutableListOf<MaterialCardView>()
+        val list = column().apply { setPadding(0, 0, 0, 0) }
+        SIZES.forEachIndexed { i, s ->
+            val c = card(label("${s.name} cm  •  ${s.count} foto").apply { setPadding(dp(16), dp(20), dp(16), dp(20)) })
+            c.isCheckable = true; c.isChecked = i == 0
+            c.setOnClickListener { pick = i; cards.forEachIndexed { j, o -> o.isChecked = j == i } }
+            cards.add(c); list.addView(spaced(c))
+        }
+        show(column(label("Pilih ukuran", 28f), fill(ScrollView(this).apply { addView(list) }),
             button("Next ▶") { size = SIZES[pick]; slots = arrayOfNulls(size.count); stickers.clear(); editor(false) })) { camera() }
     }
 
@@ -213,8 +238,9 @@ class MainActivity : ComponentActivity() {
         })
         val holder = FrameLayout(this).apply { addView(booth, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }
         show(column(
-            TextView(this).apply { text = if (deco) "Tahan & seret aksesoris. Ketuk: ubah ukuran" else "Tahan & seret foto ke bingkai" },
-            fill(holder), HorizontalScrollView(this).apply { addView(tray) },
+            label(if (deco) "Hias fotomu ✨" else "Susun fotomu", 28f),
+            label(if (deco) "Tahan & seret aksesoris. Ketuk: ubah ukuran" else "Tahan & seret foto ke bingkai"),
+            fill(holder), spaced(card(HorizontalScrollView(this).apply { setPadding(dp(8), dp(8), dp(8), dp(8)); addView(tray) })),
             button("Next ▶") {
                 if (deco) finishPhoto(booth.export())
                 else if (slots.any { it == null }) toast("Isi semua kotak dulu") else editor(true)
@@ -236,12 +262,12 @@ class MainActivity : ComponentActivity() {
             button("Print (WiFi / USB)") {
                 PrintHelper(this).apply { scaleMode = PrintHelper.SCALE_MODE_FIT }.printBitmap(f.name, b)
             },
-            button("Save As (termasuk flashdisk USB)") { saveAs.launch(f.name) },
-            button("Share") {
+            button("Save As (termasuk flashdisk USB)", true) { saveAs.launch(f.name) },
+            button("Share", true) {
                 val uri = FileProvider.getUriForFile(this, "id.photobooth.files", f)
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/jpeg")
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Bagikan"))
             },
-            button("Menu utama") { menu() })) { menu() }
+            button("Menu utama", true) { menu() })) { menu() }
     }
 }
