@@ -2,9 +2,11 @@ package id.photobooth
 
 import android.content.Context
 import android.graphics.*
+import android.net.Uri
 import android.view.*
 import android.widget.PopupWindow
 import com.google.android.material.button.MaterialButton
+import kotlin.math.*
 
 class Size(val name: String, val w: Float, val h: Float, val cols: Int, val rows: Int) {
     val count get() = cols * rows
@@ -21,99 +23,234 @@ val SIZES = listOf(Size("Strip 3 (5x15)", 5f, 15f, 1, 3), Size("Strip 4 (6x18)",
     Size("Polaroid (7.5x9)", 7.5f, 9f, 1, 1), Size("Grid 4 (10x15)", 10f, 15f, 2, 2),
     Size("Grid 6 (10x15)", 10f, 15f, 2, 3), Size("Landscape (15x10)", 15f, 10f, 1, 1))
 
-class Sticker(val text: String, var x: Float, var y: Float, var s: Float)
+class Hole(val rect: Rect, val bits: BooleanArray, val mask: Bitmap) {
+    fun contains(x: Int, y: Int) = rect.contains(x, y) && bits[(y - rect.top) * rect.width() + x - rect.left]
+}
+class Frame(val img: Bitmap, val holes: List<Hole>)
+class Shot(val b: Bitmap, var z: Float = 1f, var dx: Float = 0f, var dy: Float = 0f)
+class Sticker(val img: Bitmap, var x: Float, var y: Float, var s: Float, var rot: Float = 0f)
 
-class BoothView(c: Context, val size: Size, val photos: Array<Bitmap?>, val stickers: MutableList<Sticker>) : View(c) {
+fun standardFrame(s: Size, dpc: Float): Bitmap {
+    val b = Bitmap.createBitmap((s.w * dpc).toInt(), (s.h * dpc).toInt(), Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    c.drawColor(Color.rgb(95, 211, 243))
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = s.h * dpc * .04f }
+    c.drawText("♥ Photo Booth ♥", b.width / 2f, b.height * .965f, p)
+    p.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+    for (i in 0 until s.count) s.slot(i).let { c.drawRect(it.left * dpc, it.top * dpc, it.right * dpc, it.bottom * dpc, p) }
+    return b
+}
+
+fun emojiBitmap(t: String): Bitmap {
+    val b = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 150f; textAlign = Paint.Align.CENTER }
+    Canvas(b).drawText(t, 100f, 155f, p)
+    return b
+}
+
+fun loadImage(c: Context, uri: Uri, max: Int): Bitmap? {
+    fun open(o: BitmapFactory.Options) = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open(o)
+    o.inSampleSize = 1
+    while (maxOf(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= max) o.inSampleSize *= 2
+    o.inJustDecodeBounds = false
+    val b = open(o) ?: return null
+    val k = minOf(1f, max.toFloat() / maxOf(b.width, b.height))
+    return Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true)
+        .copy(Bitmap.Config.ARGB_8888, true).apply { setHasAlpha(true) }
+}
+
+// area tersambung mulai dari start yang lolos ok()
+private fun flood(w: Int, h: Int, start: Int, seen: BooleanArray, q: IntArray, ok: (Int) -> Boolean): Int {
+    var n = 0
+    var end = 1
+    q[0] = start; seen[start] = true
+    fun push(t: Int) { if (!seen[t] && ok(t)) { seen[t] = true; q[end++] = t } }
+    while (n < end) {
+        val p = q[n++]
+        if (p % w > 0) push(p - 1)
+        if (p % w < w - 1) push(p + 1)
+        if (p >= w) push(p - w)
+        if (p < w * (h - 1)) push(p + w)
+    }
+    return end
+}
+
+fun findHoles(b: Bitmap): List<Hole> {
+    val w = b.width; val h = b.height
+    val px = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+    val seen = BooleanArray(w * h); val q = IntArray(w * h)
+    val out = mutableListOf<Hole>()
+    for (p in px.indices) {
+        if (seen[p] || px[p] ushr 24 >= 128) continue
+        val n = flood(w, h, p, seen, q) { px[it] ushr 24 < 128 }
+        if (n < w * h * .005) continue
+        val r = Rect(w, h, 0, 0)
+        for (i in 0 until n) {
+            val x = q[i] % w; val y = q[i] / w
+            r.left = min(r.left, x); r.top = min(r.top, y); r.right = max(r.right, x + 1); r.bottom = max(r.bottom, y + 1)
+        }
+        if (r.left == 0 || r.top == 0 || r.right == w || r.bottom == h) continue // transparan di luar bingkai
+        val bits = BooleanArray(r.width() * r.height())
+        val colors = IntArray(bits.size)
+        for (i in 0 until n) {
+            val j = (q[i] / w - r.top) * r.width() + q[i] % w - r.left
+            bits[j] = true; colors[j] = Color.BLACK
+        }
+        val raw = Bitmap.createBitmap(colors, r.width(), r.height(), Bitmap.Config.ARGB_8888)
+        // lebarkan 3px supaya tepi halus tidak bercelah
+        val mask = Bitmap.createBitmap(r.width() + 6, r.height() + 6, Bitmap.Config.ARGB_8888)
+        val c = Canvas(mask)
+        for (x in 0..6 step 3) for (y in 0..6 step 3) c.drawBitmap(raw, x.toFloat(), y.toFloat(), null)
+        out.add(Hole(r, bits, mask))
+    }
+    val row = max(1, h / 20)
+    return out.sortedWith(compareBy({ it.rect.top / row }, { it.rect.left }))
+}
+
+class MakerView(c: Context, val bmp: Bitmap) : View(c) {
+    private var holes = findHoles(bmp)
+    private val pink = Paint().apply { colorFilter = PorterDuffColorFilter(0xFFFF5C9A.toInt(), PorterDuff.Mode.SRC_IN) }
+    private fun k() = min(width / bmp.width.toFloat(), height / bmp.height.toFloat())
+    override fun onDraw(c: Canvas) {
+        c.translate((width - bmp.width * k()) / 2, (height - bmp.height * k()) / 2); c.scale(k(), k())
+        for (h in holes) c.drawBitmap(h.mask, h.rect.left - 3f, h.rect.top - 3f, pink)
+        c.drawBitmap(bmp, 0f, 0f, null)
+    }
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action != MotionEvent.ACTION_UP) return true
+        val x = ((e.x - (width - bmp.width * k()) / 2) / k()).toInt()
+        val y = ((e.y - (height - bmp.height * k()) / 2) / k()).toInt()
+        if (x !in 0 until bmp.width || y !in 0 until bmp.height) return true
+        val w = bmp.width
+        val px = IntArray(w * bmp.height).also { bmp.getPixels(it, 0, w, 0, 0, w, bmp.height) }
+        val s = px[y * w + x]
+        if (s ushr 24 < 128) return true
+        fun like(t: Int) = px[t] ushr 24 >= 128 && abs(Color.red(px[t]) - Color.red(s)) +
+            abs(Color.green(px[t]) - Color.green(s)) + abs(Color.blue(px[t]) - Color.blue(s)) < 60
+        val q = IntArray(px.size)
+        val n = flood(w, bmp.height, y * w + x, BooleanArray(px.size), q, ::like)
+        for (i in 0 until n) px[q[i]] = 0
+        bmp.setPixels(px, 0, w, 0, 0, w, bmp.height)
+        holes = findHoles(bmp); invalidate()
+        return true
+    }
+}
+
+class BoothView(c: Context, private val frame: Frame, private val photos: Array<Shot?>, private val stickers: MutableList<Sticker>, private val deco: Boolean) : View(c) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private val fw = frame.img.width
     private var k = 1f
-    private var held: Sticker? = null
-    private fun hit(x: Float, y: Float) = stickers.lastOrNull { Math.hypot((x - it.x).toDouble(), (y - it.y).toDouble()) < it.s / 2 }
-    private fun slotAt(x: Float, y: Float) = (0 until size.count).firstOrNull { size.slot(it).contains(x, y) }
-
-    private var downX = 0f
-    private var downY = 0f
+    private var sticker: Sticker? = null
+    private var hole = -1
     private var lastX = 0f
     private var lastY = 0f
-    private var moved = false
-    private var longFired = false
+    private var span = 0f
+    private var angle = 0f
+    private var travel = 0f
+
     private val hold = Runnable {
-        longFired = true
-        val s = held
-        val i = slotAt(downX / k, downY / k)
-        if (s != null || (i != null && photos[i] != null)) {
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            val at = IntArray(2); getLocationOnScreen(at)
-            val button = MaterialButton(context).apply { text = "🗑 Hapus" }
-            val pop = PopupWindow(button, -2, -2, true)
-            button.setOnClickListener { if (s != null) stickers.remove(s) else photos[i!!] = null; invalidate(); pop.dismiss() }
-            pop.elevation = 12f
-            pop.showAtLocation(this, Gravity.NO_GRAVITY, at[0] + downX.toInt(), at[1] + downY.toInt())
-        }
+        val s = sticker; val i = hole
+        if (s == null && (i < 0 || photos[i] == null)) return@Runnable
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        val button = MaterialButton(context).apply { text = "🗑 Hapus" }
+        val pop = PopupWindow(button, -2, -2, true)
+        button.setOnClickListener { if (s != null) stickers.remove(s) else photos[i] = null; invalidate(); pop.dismiss() }
+        val at = IntArray(2); getLocationOnScreen(at)
+        pop.showAtLocation(this, Gravity.NO_GRAVITY, at[0] + lastX.toInt(), at[1] + lastY.toInt())
     }
-    private fun touch(e: MotionEvent) {
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false; longFired = false
-                held = hit(e.x / k, e.y / k); postDelayed(hold, 220)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > ViewConfiguration.get(context).scaledTouchSlop) {
-                    moved = true; removeCallbacks(hold)
-                }
-                if (moved && !longFired) held?.let { it.x += (e.x - lastX) / k; it.y += (e.y - lastY) / k; invalidate() }
-                lastX = e.x; lastY = e.y
-            }
-            MotionEvent.ACTION_UP -> {
-                removeCallbacks(hold)
-                if (!moved && !longFired) held?.let { it.s = if (it.s > size.w * .5f) size.w * .1f else it.s * 1.3f; invalidate() }
-            }
-            MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
-        }
+
+    fun addPhoto(b: Bitmap, at: Int = photos.indexOfFirst { it == null }) { if (at in photos.indices) photos[at] = Shot(b); invalidate() }
+    fun addSticker(b: Bitmap, x: Float = fw / 2f, y: Float = frame.img.height / 2f) {
+        stickers.add(Sticker(b, x, y, fw * .25f)); invalidate()
     }
+    private fun holeAt(x: Float, y: Float) = frame.holes.indexOfFirst { it.contains(x.toInt(), y.toInt()) }
+
     init {
-        setOnTouchListener { _, e -> touch(e); true }
         setOnDragListener { _, e ->
-            if (e.action == DragEvent.ACTION_DROP) {
-                val x = e.x / k; val y = e.y / k
-                when (val d = e.localState) {
-                    is Bitmap -> slotAt(x, y)?.let { photos[it] = d }
-                    is String -> stickers.add(Sticker(d, x, y, size.w * .22f))
-                }
-                invalidate()
+            val b = e.localState
+            if (e.action == DragEvent.ACTION_DROP && b is Bitmap) {
+                if (deco) addSticker(b, e.x / k, e.y / k)
+                else holeAt(e.x / k, e.y / k).let { if (it >= 0) addPhoto(b, it) }
             }
             true
         }
     }
-    override fun onMeasure(ws: Int, hs: Int) {
-        k = minOf(MeasureSpec.getSize(ws) / size.w, MeasureSpec.getSize(hs) / size.h)
-        setMeasuredDimension((size.w * k).toInt(), (size.h * k).toInt())
-    }
-    override fun onDraw(c: Canvas) = render(c, k)
 
-    private fun render(c: Canvas, scale: Float) {
-        c.save(); c.scale(scale / 100, scale / 100) // 1 cm = 100 unit
-        fun r(f: RectF) = RectF(f.left * 100, f.top * 100, f.right * 100, f.bottom * 100)
-        paint.color = Color.rgb(95, 211, 243)
-        c.drawRect(0f, 0f, size.w * 100, size.h * 100, paint)
-        for (i in 0 until size.count) {
-            val d = r(size.slot(i))
-            paint.color = Color.WHITE; c.drawRect(d, paint)
-            val b = photos[i] ?: continue
-            val z = maxOf(d.width() / b.width, d.height() / b.height) // center crop
-            val cw = d.width() / z; val ch = d.height() / z
-            val l = ((b.width - cw) / 2).toInt(); val t = ((b.height - ch) / 2).toInt()
-            c.drawBitmap(b, Rect(l, t, l + cw.toInt(), t + ch.toInt()), d, paint)
+    // skala supaya foto selalu menutup lubang
+    private fun scale(s: Shot, h: Hole) = max(h.rect.width() / s.b.width.toFloat(), h.rect.height() / s.b.height.toFloat()) * s.z
+    private fun clamp(s: Shot, h: Hole) {
+        val mx = (s.b.width * scale(s, h) - h.rect.width()) / 2
+        val my = (s.b.height * scale(s, h) - h.rect.height()) / 2
+        s.dx = s.dx.coerceIn(-max(0f, mx), max(0f, mx)); s.dy = s.dy.coerceIn(-max(0f, my), max(0f, my))
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val two = e.pointerCount > 1
+        val x = if (two) (e.getX(0) + e.getX(1)) / 2 else e.x
+        val y = if (two) (e.getY(0) + e.getY(1)) / 2 else e.y
+        val d = if (two) hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0)) else 0f
+        val a = if (two) Math.toDegrees(atan2(e.getY(1) - e.getY(0), e.getX(1) - e.getX(0)).toDouble()).toFloat() else 0f
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                sticker = stickers.lastOrNull { hypot(x / k - it.x, y / k - it.y) < it.s / 2 }
+                hole = if (sticker == null) holeAt(x / k, y / k) else -1
+                travel = 0f; postDelayed(hold, 500)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> removeCallbacks(hold)
+            MotionEvent.ACTION_MOVE -> {
+                val mx = (x - lastX) / k; val my = (y - lastY) / k
+                travel += abs(x - lastX) + abs(y - lastY)
+                if (travel > ViewConfiguration.get(context).scaledTouchSlop) removeCallbacks(hold)
+                val z = if (two && span > 0) d / span else 1f
+                sticker?.let {
+                    it.x += mx; it.y += my; it.s = (it.s * z).coerceIn(fw * .05f, fw * 1.5f)
+                    if (two) it.rot += a - angle
+                }
+                photos.getOrNull(hole)?.let {
+                    it.z = (it.z * z).coerceIn(1f, 5f); it.dx += mx; it.dy += my; clamp(it, frame.holes[hole])
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(hold)
         }
-        paint.textAlign = Paint.Align.CENTER
-        paint.color = Color.WHITE; paint.textSize = size.h * 4.5f
-        c.drawText("♥ Photo Booth ♥", size.w * 50, size.h * 96.5f, paint)
-        paint.color = Color.BLACK
-        for (s in stickers) { paint.textSize = s.s * 100; c.drawText(s.text, s.x * 100, s.y * 100 + s.s * 35, paint) }
-        c.restore()
+        // setelah jumlah jari berubah, mulai hitung dari posisi jari yang tersisa
+        if (e.actionMasked == MotionEvent.ACTION_POINTER_UP && e.pointerCount == 2) {
+            val o = 1 - e.actionIndex; lastX = e.getX(o); lastY = e.getY(o); span = 0f
+        } else { lastX = x; lastY = y; span = d; angle = a }
+        return true
     }
-    fun export(dpc: Float = 118f): Bitmap { // 118 = 300 dpi
-        val b = Bitmap.createBitmap((size.w * dpc).toInt(), (size.h * dpc).toInt(), Bitmap.Config.ARGB_8888)
-        render(Canvas(b), dpc)
-        return b
+
+    override fun onMeasure(ws: Int, hs: Int) {
+        k = min(MeasureSpec.getSize(ws) / fw.toFloat(), MeasureSpec.getSize(hs) / frame.img.height.toFloat())
+        setMeasuredDimension((fw * k).toInt(), (frame.img.height * k).toInt())
     }
+    override fun onDraw(c: Canvas) { c.scale(k, k); render(c) }
+
+    private fun render(c: Canvas) {
+        frame.holes.forEachIndexed { i, h ->
+            val l = h.rect.left - 3f; val t = h.rect.top - 3f
+            c.saveLayer(l, t, l + h.mask.width, t + h.mask.height, null)
+            c.drawColor(Color.WHITE)
+            photos[i]?.let { s ->
+                clamp(s, h)
+                val z = scale(s, h)
+                val x = h.rect.exactCenterX() - s.b.width * z / 2 + s.dx
+                val y = h.rect.exactCenterY() - s.b.height * z / 2 + s.dy
+                c.drawBitmap(s.b, null, RectF(x, y, x + s.b.width * z, y + s.b.height * z), paint)
+            }
+            c.drawBitmap(h.mask, l, t, cut)
+            c.restore()
+        }
+        c.drawBitmap(frame.img, 0f, 0f, paint)
+        for (s in stickers) {
+            val half = s.s / 2; val hh = half * s.img.height / s.img.width
+            c.save(); c.rotate(s.rot, s.x, s.y)
+            c.drawBitmap(s.img, null, RectF(s.x - half, s.y - hh, s.x + half, s.y + hh), paint)
+            c.restore()
+        }
+    }
+    fun export(): Bitmap = Bitmap.createBitmap(fw, frame.img.height, Bitmap.Config.ARGB_8888).also { render(Canvas(it)) }
 }

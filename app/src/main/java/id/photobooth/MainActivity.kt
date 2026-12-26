@@ -33,7 +33,30 @@ class MainActivity : ComponentActivity() {
     private val shots = mutableListOf<Bitmap>()
     private val stickers = mutableListOf<Sticker>()
     private var size = SIZES[0]
-    private var slots = arrayOfNulls<Bitmap>(0)
+    private var frame: Frame? = null
+    private var slots = arrayOfNulls<Shot>(0)
+    private var pickFrame = true
+    private val picker = registerForActivityResult(GetContent()) { uri: Uri? ->
+        val b = uri?.let { loadImage(this, it, if (pickFrame) 1800 else 600) } ?: return@registerForActivityResult
+        if (pickFrame) maker(b) else { store("acc", b); editor(true) }
+    }
+    private fun dir(name: String) = File(filesDir, name).apply { mkdirs() }
+    private fun files(name: String) = dir(name).listFiles()?.sortedBy { it.name } ?: emptyList()
+    private fun store(name: String, b: Bitmap) =
+        File(dir(name), "${System.currentTimeMillis()}.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    private fun title(t: String) = label(t, 18f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(4)) }
+    private fun page(vararg v: View) = column(*v).apply { setPadding(dp(16), dp(8), dp(16), dp(12)) }
+    private fun confirmDelete(f: File, after: () -> Unit) {
+        MaterialAlertDialogBuilder(this).setMessage("Hapus item ini?")
+            .setPositiveButton("Hapus") { _, _ -> f.delete(); after() }.setNegativeButton("Batal", null).show()
+    }
+    private fun maker(b: Bitmap) {
+        val view = MakerView(this, b)
+        show(page(title("Cek lubang foto"), label("Pink = lubang terdeteksi. Jika belum, ketuk bagian dalam lubang.", 13f), fill(view),
+            nav({ sizes() }, "Pakai") {
+                if (findHoles(view.bmp).isEmpty()) toast("Belum ada lubang") else { store("frames", view.bmp); sizes() }
+            })) { sizes() }
+    }
     private var retake = -1
     private var dir = 1
     private var toastAnchor: View? = null
@@ -261,48 +284,64 @@ class MainActivity : ComponentActivity() {
 
     // ---- ukuran, bingkai, aksesoris ----
     private fun sizes() {
-        var pick = SIZES.indexOf(size)
-        val cards = mutableListOf<MaterialCardView>()
         val cols = List(2) { column().apply { setPadding(dp(5), 0, dp(5), 0) } }
         val heights = FloatArray(2)
-        fun mark() = cards.forEachIndexed { j, c -> c.isChecked = j == pick; c.strokeWidth = if (j == pick) dp(3) else 0 }
-        SIZES.forEachIndexed { i, s ->
-            val paper = ImageView(this).apply {
-                adjustViewBounds = true
-                setImageBitmap(BoothView(this@MainActivity, s, arrayOfNulls(s.count), mutableListOf()).export(40f))
+        fun add(img: Bitmap, name: String, custom: File?, load: () -> Bitmap) {
+            val c = card(column(ImageView(this).apply { adjustViewBounds = true; setImageBitmap(img) }, label(name, 13f))
+                .apply { setPadding(dp(14), dp(14), dp(14), dp(8)) })
+            c.setOnClickListener {
+                val bmp = load()
+                val f = Frame(bmp, findHoles(bmp))
+                frame = f; slots = arrayOfNulls(f.holes.size); stickers.clear(); editor(false)
             }
-            val c = card(column(paper, label("${s.name} cm\n${s.count} foto", 13f)).apply { setPadding(dp(14), dp(14), dp(14), dp(8)) })
-            c.isCheckable = true; c.strokeColor = 0xFF007DA8.toInt()
-            c.setOnClickListener { pick = i; mark() }
-            cards.add(c)
+            if (custom != null) c.setOnLongClickListener { confirmDelete(custom) { sizes() }; true }
             val n = if (heights[0] <= heights[1]) 0 else 1
-            heights[n] += s.h / s.w + .4f
+            heights[n] += img.height.toFloat() / img.width + .4f
             cols[n].addView(spaced(c))
         }
-        mark()
+        SIZES.forEach { s -> add(standardFrame(s, 30f), "${s.name} cm, ${s.count} foto", null) { size = s; standardFrame(s, 118f) } }
+        files("frames").forEach { f ->
+            val small = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@forEach
+            add(small, "Bingkai saya (tahan: hapus)", f) { BitmapFactory.decodeFile(f.path) }
+        }
         val grid = LinearLayout(this).apply { cols.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) } }
-        show(column(label("Pilih ukuran", 28f), fill(ScrollView(this).apply { addView(grid) }),
-            nav({ camera() }, "Next ▶") { size = SIZES[pick]; slots = arrayOfNulls(size.count); stickers.clear(); editor(false) })) { camera() }
+        show(page(title("Pilih bingkai"), fill(ScrollView(this).apply { addView(grid) }),
+            spaced(button("+ Bingkai sendiri", true) { pickFrame = true; picker.launch("image/*") }),
+            nav({ camera() })) ) { camera() }
     }
 
     private fun editor(deco: Boolean) {
-        val booth = BoothView(this, size, slots, stickers)
-        val tray = LinearLayout(this)
-        val items: List<Any> = if (deco) listOf("🎀", "👑", "❤️", "⭐", "🕶️", "🌸", "🦋", "🎉", "🐱", "✨") else shots
-        for (item in items) tray.addView((if (item is Bitmap) ImageView(this).apply {
-            setImageBitmap(item); layoutParams = LinearLayout.LayoutParams(dp(80), dp(100)); setPadding(6, 6, 6, 6)
-        } else TextView(this).apply { text = item as String; textSize = 40f; setPadding(12, 0, 12, 0) }).apply {
-            setOnLongClickListener { startDragAndDrop(null, View.DragShadowBuilder(this), item, 0) }
-        })
-        val holder = FrameLayout(this).apply { addView(booth, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }
-        show(column(
-            label(if (deco) "Hias fotomu ✨" else "Susun fotomu", 28f),
-            label(if (deco) "Tahan & seret aksesoris. Ketuk: ubah ukuran" else "Tahan & seret foto ke bingkai"),
+        val booth = BoothView(this, frame!!, slots, stickers, deco)
+        val tray = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val accs = if (deco) files("acc") else emptyList()
+        val items: List<Pair<Any, File?>> = if (!deco) shots.map { it to null }
+            else listOf("🎀", "👑", "❤️", "⭐", "🕶️", "🌸", "🦋", "🎉", "🐱", "✨").map { emojiBitmap(it) to null } +
+                accs.mapNotNull { f -> BitmapFactory.decodeFile(f.path)?.let { it to f } }
+        for ((item, file) in items) {
+            val bmp = item as Bitmap
+            tray.addView(ImageView(this).apply {
+                setImageBitmap(bmp); setPadding(6, 6, 6, 6)
+                layoutParams = LinearLayout.LayoutParams(dp(if (deco) 56 else 72), dp(if (deco) 56 else 92))
+                setOnClickListener { if (deco) booth.addSticker(bmp) else booth.addPhoto(bmp) }
+                setOnLongClickListener {
+                    if (file != null) confirmDelete(file) { editor(true) }
+                    else startDragAndDrop(null, View.DragShadowBuilder(this), bmp, 0)
+                    true
+                }
+            })
+        }
+        if (deco) tray.addView(button("+ Sendiri", true) { pickFrame = false; picker.launch("image/*") })
+        val holder = FrameLayout(this).apply {
+            setPadding(0, dp(4), 0, dp(16)); addView(booth, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        }
+        val prev = { if (deco) editor(false) else sizes() }
+        show(page(title(if (deco) "Hias fotomu" else "Susun fotomu"),
+            label("Ketuk item untuk pasang. Geser, cubit zoom/putar, tahan untuk hapus.", 13f),
             fill(holder), spaced(card(HorizontalScrollView(this).apply { setPadding(dp(8), dp(8), dp(8), dp(8)); addView(tray) })),
-            nav({ if (deco) editor(false) else sizes() }, "Next ▶") {
+            nav(prev, "Next ▶") {
                 if (deco) finishPhoto(booth.export())
-                else if (slots.any { it == null }) toast("Isi semua kotak dulu") else editor(true)
-            })) { if (deco) editor(false) else sizes() }
+                else if (slots.any { it == null }) toast("Isi semua lubang dulu") else editor(true)
+            })) { prev() }
     }
 
     // ---- hasil ----
