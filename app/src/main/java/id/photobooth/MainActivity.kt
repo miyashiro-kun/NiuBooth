@@ -56,10 +56,16 @@ class MainActivity : ComponentActivity() {
     }
     private fun maker(b: Bitmap) {
         val view = MakerView(this, b)
-        show(page(title("Lingkari lubang foto"), label("Tarik garis mengelilingi tempat foto. Bisa lebih dari satu lubang.", 13f), fill(view),
+        show(page(title("Tandai tempat foto"), label("Tarik garis mengelilingi tempat foto. Bisa lebih dari satu.", 13f), fill(view),
             spaced(button("Undo", true) { view.undo() }),
             nav({ adminPage() }, "Simpan") {
-                if (findHoles(view.bmp).isEmpty()) toast("Belum ada lubang") else { store("frames", view.bmp); adminPage(); toast("Bingkai tersimpan") }
+                if (!view.marked && findHoles(view.bmp).isEmpty()) toast("Lingkari tempat foto dulu") else {
+                    val name = "${System.currentTimeMillis()}.png"
+                    fun save(dir: String, image: Bitmap) = File(folder(dir), name).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    save("frames", view.bmp)
+                    if (view.marked) save("shapes", view.shape)
+                    adminPage(); toast("Bingkai tersimpan")
+                }
             })) { adminPage() }
     }
     private fun askPin() {
@@ -80,7 +86,7 @@ class MainActivity : ComponentActivity() {
             list.addView(spaced(card(ImageView(this).apply {
                 adjustViewBounds = true; maxHeight = dp(220); setPadding(dp(10), dp(10), dp(10), dp(10))
                 setImageBitmap(BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }))
-                setOnClickListener { confirmDelete(f) { adminPage() } }
+                setOnClickListener { confirmDelete(f) { File(folder("shapes"), f.name).delete(); adminPage() } }
             })))
         }
         files("bg").forEachIndexed { i, f ->
@@ -450,22 +456,25 @@ class MainActivity : ComponentActivity() {
     private fun sizes() {
         val cols = List(2) { column().apply { setPadding(dp(5), 0, dp(5), 0) } }
         val heights = FloatArray(2)
-        fun add(img: Bitmap, name: String, load: () -> Bitmap) {
+        fun add(img: Bitmap, name: String, load: () -> Frame) {
             val c = card(column(ImageView(this).apply { adjustViewBounds = true; setImageBitmap(img) }, label(name, 13f))
                 .apply { setPadding(dp(14), dp(14), dp(14), dp(8)) })
             c.setOnClickListener {
-                val bmp = load()
-                val f = Frame(bmp, findHoles(bmp))
+                val f = load()
                 frame = f; slots = arrayOfNulls(f.holes.size); stickers.clear(); editor(false)
             }
             val n = if (heights[0] <= heights[1]) 0 else 1
             heights[n] += img.height.toFloat() / img.width + .4f
             cols[n].addView(spaced(c))
         }
-        SIZES.forEach { s -> add(standardFrame(s, 30f, caption(), today()), "${s.name} cm, ${s.count} foto") { size = s; standardFrame(s, 118f, caption(), today()) } }
+        SIZES.forEach { s -> add(standardFrame(s, 30f, caption(), today()), "${s.name} cm, ${s.count} foto") { size = s; standardFrame(s, 118f, caption(), today()).let { Frame(it, findHoles(it)) } } }
         files("frames").forEach { f ->
             val small = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@forEach
-            add(small, "Bingkai custom") { BitmapFactory.decodeFile(f.path) }
+            add(small, "Bingkai custom") {
+                val img = BitmapFactory.decodeFile(f.path)
+                val shape = BitmapFactory.decodeFile(File(folder("shapes"), f.name).path)
+                Frame(img, if (shape != null) lassoHoles(img, shape) else findHoles(img))
+            }
         }
         val grid = LinearLayout(this).apply { cols.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) } }
         show(page(title("Pilih bingkai"), fill(ScrollView(this).apply { addView(grid) }),
