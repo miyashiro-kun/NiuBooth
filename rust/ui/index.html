@@ -1,0 +1,76 @@
+<!doctype html><html lang="id"><meta charset="utf-8"><title>Photo Booth</title>
+<style>
+body{margin:0;font:16px "Segoe UI",sans-serif;background:#F5FCFF;color:#171D20;text-align:center}
+section{display:none;padding:16px;animation:in .35s ease-out}section.on{display:block}
+@keyframes in{from{opacity:0;transform:translateX(60px)}}
+h2{color:#007DA8;margin:4px}button{background:#007DA8;color:#fff;border:0;border-radius:28px;padding:12px 24px;margin:6px;font-size:16px;cursor:pointer}
+.view{position:relative;display:inline-block;background:#000;width:800px;height:500px;overflow:hidden}
+.view video,.view #live{width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+#count{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:120px;pointer-events:none}
+#thumbs{position:absolute;top:8px;right:8px}#thumbs img{display:block;width:80px;border:4px solid #fff;margin-bottom:6px;cursor:pointer}
+.fly{position:absolute;left:250px;top:90px;width:280px;border:12px solid #fff;border-bottom-width:44px;animation:fly 1.3s cubic-bezier(.3,0,0,1) forwards}
+@keyframes fly{0%{transform:scale(1.3) rotate(-10deg);opacity:0}15%,45%{transform:rotate(-7deg)}100%{transform:translate(330px,-130px) scale(.28)}}
+#sizes{columns:3;max-width:700px;margin:auto}#sizes div{break-inside:avoid;background:#E3F6FD;border-radius:20px;padding:12px;margin-bottom:12px;cursor:pointer}
+canvas{max-height:55vh;max-width:90vw}#tray img{height:80px;margin:4px;cursor:grab}
+@media print{@page{margin:0}section,h2,button{display:none!important}#result{display:block!important;padding:0;animation:none}#result img{display:block;width:var(--w)}}
+</style>
+<section id="menu" class="on"><h2>📸 Photo Booth</h2><button onclick="start(false)">Webcam</button><button onclick="start(true)">DSLR (digiCamControl)</button></section>
+<section id="camera"><div class="view"><video autoplay muted playsinline></video><img id="live"><div id="count"></div><div id="thumbs"></div></div><br>
+<button onclick="go('menu')">◀ Kembali</button><button onclick="shoot()">⬤ Jepret</button><button onclick="shots.length&&go('size')">Next ▶</button></section>
+<section id="size"><h2>Pilih ukuran</h2><div id="sizes"></div><button onclick="go('camera')">◀ Kembali</button></section>
+<section id="edit"><h2>Seret foto ke bingkai (klik kanan: hapus)</h2><canvas></canvas><div id="tray"></div><button onclick="go('size')">◀ Kembali</button><button onclick="finish()">Next ▶</button></section>
+<section id="result"><img style="max-height:65vh;max-width:90vw"><br><button onclick="go('edit')">◀ Kembali</button><button onclick="store()">Simpan</button><button onclick="print()">Print</button><button onclick="go('menu')">Menu</button></section>
+<script>
+const $=s=>document.querySelector(s),invoke=(c,a)=>window.__TAURI__.core.invoke(c,a);
+const SIZES=[['Strip 3',5,15,1,3],['Strip 4',6,18,1,4],['Polaroid',7.5,9,1,1],['Grid 4',10,15,2,2],['Grid 6',10,15,2,3],['Landscape',15,10,1,1]];
+let shots=[],slots=[],size,dslr=false,stream,live=0,busy=false,page='menu';
+function go(p){
+  if(page==='camera'){live++;stream?.getTracks().forEach(t=>t.stop());busy=false;$('#count').textContent=''}
+  page=p;document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===p));
+  if(p==='camera')openCamera();
+}
+function start(d){dslr=d;shots=[];thumbs();go('camera')}
+async function openCamera(){
+  const id=++live,v=$('video');v.hidden=dslr;$('#live').hidden=!dslr;
+  try{
+    if(!dslr){const s=await navigator.mediaDevices.getUserMedia({video:{width:1920,height:1080}});if(id!==live)return s.getTracks().forEach(t=>t.stop());v.srcObject=stream=s;return}
+    await invoke('dslr_start');
+    while(id===live){if(!busy)$('#live').src=await invoke('dslr_frame').catch(()=>$('#live').src);await new Promise(r=>setTimeout(r,100))}
+  }catch(e){alert('Kamera gagal: '+e)}
+}
+const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
+async function shoot(){
+  if(busy)return;busy=true;const id=live;
+  for(let n=3;n;n--){$('#count').textContent=n;await new Promise(r=>setTimeout(r,1000));if(id!==live)return}
+  $('#count').textContent='';
+  try{
+    let src;
+    if(dslr)src=await invoke('dslr_capture');
+    else{const v=$('video'),c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const x=c.getContext('2d');x.translate(c.width,0);x.scale(-1,1);x.drawImage(v,0,0);src=c.toDataURL('image/jpeg',.95)}
+    const img=await load(src);if(id!==live)return;
+    const f=img.cloneNode();f.className='fly';$('.view').append(f);
+    f.onanimationend=()=>{f.remove();shots.push(img);thumbs();busy=false};
+  }catch(e){busy=false;alert(e)}
+}
+function thumbs(){$('#thumbs').replaceChildren(...shots.map((s,i)=>{const t=s.cloneNode();t.title='Klik untuk hapus / retake';t.onclick=()=>{if(confirm('Hapus foto ini? Jepret lagi untuk retake.')){shots.splice(i,1);thumbs()}};return t}))}
+function rects([,w,h,c,r]){const m=w*.05,sw=(w-m*(c+1))/c,sh=(h*.9-m*(r+1))/r;return Array.from({length:c*r},(_,i)=>[m+(i%c)*(sw+m),m+Math.floor(i/c)*(sh+m),sw,sh])}
+function draw(cv,s,photos,d){
+  cv.width=s[1]*d;cv.height=s[2]*d;const x=cv.getContext('2d');
+  x.fillStyle='#5FD3F3';x.fillRect(0,0,cv.width,cv.height);
+  rects(s).forEach((r,i)=>{const[a,b,w,h]=r.map(v=>v*d),p=photos[i];x.fillStyle='#fff';x.fillRect(a,b,w,h);
+    if(p){const z=Math.max(w/p.width,h/p.height);x.drawImage(p,(p.width-w/z)/2,(p.height-h/z)/2,w/z,h/z,a,b,w,h)}});
+  x.fillStyle='#fff';x.textAlign='center';x.font=`bold ${cv.height*.04}px Segoe UI`;x.fillText('Photo Booth',cv.width/2,cv.height*.965);
+}
+SIZES.forEach(s=>{const d=document.createElement('div'),c=document.createElement('canvas');draw(c,s,[],40);c.style.width='140px';d.append(c,document.createElement('br'),`${s[0]} (${s[1]}×${s[2]} cm)`);
+  d.onclick=()=>{size=s;slots=Array(s[3]*s[4]).fill(null);go('edit');redraw();
+    $('#tray').replaceChildren(...shots.map((p,i)=>{const t=p.cloneNode();t.draggable=true;t.ondragstart=e=>e.dataTransfer.setData('text',i);return t}))};
+  $('#sizes').append(d)});
+const board=$('#edit canvas'),redraw=()=>draw(board,size,slots,118);
+function slotAt(e){const b=board.getBoundingClientRect(),x=(e.clientX-b.left)/b.width*size[1],y=(e.clientY-b.top)/b.height*size[2];
+  return rects(size).findIndex(([a,c,w,h])=>x>=a&&x<=a+w&&y>=c&&y<=c+h)}
+board.ondragover=e=>e.preventDefault();
+board.ondrop=e=>{e.preventDefault();const i=slotAt(e),p=shots[e.dataTransfer.getData('text')];if(i>=0&&p){slots[i]=p;redraw()}};
+board.oncontextmenu=e=>{e.preventDefault();const i=slotAt(e);if(i>=0){slots[i]=null;redraw()}};
+function finish(){if(slots.includes(null))return alert('Isi semua kotak dulu');$('#result img').src=board.toDataURL('image/jpeg',.95);document.body.style.setProperty('--w',size[1]+'cm');go('result')}
+async function store(){try{alert('Tersimpan: '+await invoke('save',{data:$('#result img').src}))}catch(e){alert(e)}}
+</script></html>
